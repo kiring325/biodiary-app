@@ -48,6 +48,7 @@ Biodiary のアカウント登録・ログイン・セッション・コミュ�
 |---|---|
 | `POST /api/v1/auth/register` | アカウント作成 |
 | `POST /api/v1/auth/login`、`POST /api/v1/auth/logout` | ログイン・ログアウト |
+| `POST /api/v1/auth/guest` | 見学用リンクからのログイン（`GUEST_LOGIN_NAME` で指定した見学専用アカウントのみ、セッションは 1 日） |
 | `GET /api/v1/auth/pi-ticket` | 写真サーバー用の署名付き本人情報 |
 | `GET` / `PATCH /api/v1/account/me` | プロフィールの取得・更新 |
 | `POST /api/v1/community/join` | 招待コードでコミュニティに参加 |

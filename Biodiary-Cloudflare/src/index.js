@@ -65,9 +65,9 @@ function accountJson(row) {
   };
 }
 
-async function newSession(db, accountCode) {
+async function newSession(db, accountCode, seconds = SESSION_SECONDS) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const expiresAt = nowSeconds() + SESSION_SECONDS;
+  const expiresAt = nowSeconds() + seconds;
   await db.prepare('INSERT INTO sessions(token_hash, account_code, expires_at) VALUES (?, ?, ?)')
     .bind(await sha256(token), accountCode, expiresAt).run();
   return { token, expiresAt };
@@ -168,6 +168,24 @@ async function login(request, env) {
   }
   await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash=? AND login_name=?').bind(ip, loginName).run();
   return reply({ ...(await newSession(env.DB, account.account_code)), account: accountJson(account) });
+}
+
+// 見学用リンク（?guest）からのログイン。設定された見学専用アカウントにだけ、パスワードなしでログインさせる。
+// 見学専用（read_only=1）かつコミュニティ参加済みのアカウントでなければ使えない。
+async function guestLogin(request, env) {
+  const loginName = String(env.GUEST_LOGIN_NAME || '').trim().toLowerCase();
+  if (!loginName) throw new ApiError(404, '見学用ログインは設定されていません');
+  const ip = await ipHash(request, env), now = nowSeconds();
+  const attempts = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash=? AND login_name='(guest-link)' AND attempted_at>?"
+  ).bind(ip, now - 3600).first();
+  if (attempts.count >= 30) throw new ApiError(429, '見学用ログインの回数が多いため、しばらくしてから再試行してください');
+  await env.DB.prepare("INSERT INTO login_attempts(ip_hash, login_name, attempted_at) VALUES (?, '(guest-link)', ?)")
+    .bind(ip, now).run();
+  const account = await env.DB.prepare('SELECT * FROM accounts WHERE login_name=?').bind(loginName).first();
+  if (!account || !account.read_only || !account.community_joined)
+    throw new ApiError(404, '見学用アカウントが準備されていません');
+  return reply({ ...(await newSession(env.DB, account.account_code, DAY)), account: accountJson(account) });
 }
 
 async function joinCommunity(request, env, account) {
@@ -278,6 +296,7 @@ async function handle(request, env) {
   if (path === '/api/v1/status' && request.method === 'GET') return reply({ service: 'Biodiary API', version: 2 });
   if (path === '/api/v1/auth/register' && request.method === 'POST') return register(request, env);
   if (path === '/api/v1/auth/login' && request.method === 'POST') return login(request, env);
+  if (path === '/api/v1/auth/guest' && request.method === 'POST') return guestLogin(request, env);
   const account = await currentAccount(request, env);
   if (account.read_only && !['GET', 'HEAD'].includes(request.method) &&
       !READ_ONLY_ALLOWED_WRITES.has(`${request.method} ${path}`))

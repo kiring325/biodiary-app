@@ -17,3 +17,5 @@ ALLOWED_ORIGINS = "https://<ブラウザ版の公開URL>"
 MAX_ACCOUNTS = "1000"
 MAX_COMMUNITY_MEMBERS = "60"
 LEGACY_LOGIN_ENABLED = "false"
+# 見学用リンク（https://<ブラウザ版>/?guest）でログインさせる見学専用アカウントのログイン名。空なら無効
+GUEST_LOGIN_NAME = "guest"

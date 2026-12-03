@@ -3,6 +3,7 @@
 Android 版と同じアカウント・共有データを使える、スマートフォン向けのブラウザ版です。フレームワークを使わない JavaScript で作成し、ホーム画面に追加できる PWA として Cloudflare Pages で公開しています。
 
 - 公開サイト：https://biodiary-album.pages.dev/
+- 見学用リンク：https://biodiary-album.pages.dev/?guest （閲覧専用アカウントで自動的にログイン）
 
 ## 主な機能
 
