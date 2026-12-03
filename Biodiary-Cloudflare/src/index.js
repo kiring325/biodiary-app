@@ -58,15 +58,16 @@ function accountJson(row) {
     registeredAt: row.registered_at,
     communityMember: Boolean(row.community_joined),
     communityId: communityOf(row),
+    readOnly: Boolean(row.read_only),
     guideSeenAt: row.onboarding_guide_seen_at || 0,
     avatarUrl: row.avatar_updated_at ? `/api/v1/community/members/${encodeURIComponent(row.account_code)}/avatar` : '',
     avatarUpdatedAt: row.avatar_updated_at,
   };
 }
 
-async function newSession(db, accountCode) {
+async function newSession(db, accountCode, seconds = SESSION_SECONDS) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const expiresAt = nowSeconds() + SESSION_SECONDS;
+  const expiresAt = nowSeconds() + seconds;
   await db.prepare('INSERT INTO sessions(token_hash, account_code, expires_at) VALUES (?, ?, ?)')
     .bind(await sha256(token), accountCode, expiresAt).run();
   return { token, expiresAt };
@@ -169,6 +170,24 @@ async function login(request, env) {
   return reply({ ...(await newSession(env.DB, account.account_code)), account: accountJson(account) });
 }
 
+// 見学用リンク（?guest）からのログイン。設定された見学専用アカウントにだけ、パスワードなしでログインさせる。
+// 見学専用（read_only=1）かつコミュニティ参加済みのアカウントでなければ使えない。
+async function guestLogin(request, env) {
+  const loginName = String(env.GUEST_LOGIN_NAME || '').trim().toLowerCase();
+  if (!loginName) throw new ApiError(404, '見学用ログインは設定されていません');
+  const ip = await ipHash(request, env), now = nowSeconds();
+  const attempts = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash=? AND login_name='(guest-link)' AND attempted_at>?"
+  ).bind(ip, now - 3600).first();
+  if (attempts.count >= 30) throw new ApiError(429, '見学用ログインの回数が多いため、しばらくしてから再試行してください');
+  await env.DB.prepare("INSERT INTO login_attempts(ip_hash, login_name, attempted_at) VALUES (?, '(guest-link)', ?)")
+    .bind(ip, now).run();
+  const account = await env.DB.prepare('SELECT * FROM accounts WHERE login_name=?').bind(loginName).first();
+  if (!account || !account.read_only || !account.community_joined)
+    throw new ApiError(404, '見学用アカウントが準備されていません');
+  return reply({ ...(await newSession(env.DB, account.account_code, DAY)), account: accountJson(account) });
+}
+
 async function joinCommunity(request, env, account) {
   if (account.community_joined) return reply({ account: accountJson(account) });
   const body = await request.json().catch(() => null);
@@ -218,6 +237,7 @@ async function signIdentity(env, account) {
     accountId: account.account_code, loginName: account.login_name, displayName: account.display_name,
     message: account.message, registeredAt: account.registered_at,
     communityMember: Boolean(account.community_joined), communityId: communityOf(account),
+    readOnly: Boolean(account.read_only),
     expiresAt: nowSeconds() + 60,
   };
   const payload = base64url(encoder.encode(JSON.stringify(claims)));
@@ -264,12 +284,23 @@ function allowedOrigin(origin, configured) {
   });
 }
 
+// 見学専用アカウントでも行ってよい書き込み（自分のログアウト・初回ガイドの表示済み・通知の既読）
+const READ_ONLY_ALLOWED_WRITES = new Set([
+  'POST /api/v1/auth/logout',
+  'POST /api/v1/account/me/guide-seen',
+  'PATCH /api/v1/notifications/read',
+]);
+
 async function handle(request, env) {
   const url = new URL(request.url), path = url.pathname;
   if (path === '/api/v1/status' && request.method === 'GET') return reply({ service: 'Biodiary API', version: 2 });
   if (path === '/api/v1/auth/register' && request.method === 'POST') return register(request, env);
   if (path === '/api/v1/auth/login' && request.method === 'POST') return login(request, env);
+  if (path === '/api/v1/auth/guest' && request.method === 'POST') return guestLogin(request, env);
   const account = await currentAccount(request, env);
+  if (account.read_only && !['GET', 'HEAD'].includes(request.method) &&
+      !READ_ONLY_ALLOWED_WRITES.has(`${request.method} ${path}`))
+    throw new ApiError(403, '見学用アカウントでは閲覧だけができます');
   if (path === '/api/v1/community' && ['GET', 'PATCH'].includes(request.method))
     return communitySettings(request, env, account);
   if (path === '/api/v1/auth/pi-ticket' && request.method === 'GET')
