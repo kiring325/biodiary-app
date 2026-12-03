@@ -284,6 +284,11 @@ def trusted_cloudflare_account() -> sqlite3.Row | None:
         return None
     if claims["communityMember"] and not community_id:
         return None
+    # 見学専用アカウント（旧版のWorkerは送らないので、その場合は通常のアカウント）
+    read_only = claims.get("readOnly", False)
+    if not isinstance(read_only, bool):
+        return None
+    g.read_only = read_only
     connection = get_db()
     row = connection.execute("SELECT * FROM accounts WHERE account_code = ?", (account_code,)).fetchone()
     try:
@@ -378,6 +383,9 @@ def require_account(handler):
                 return json_error("Cloudflareからの認証を確認できませんでした", 401)
             if not signed_request_allowed(row):
                 return json_error("この操作にはコミュニティへの参加が必要です", 403)
+            if g.get("read_only") and request.method not in ("GET", "HEAD") and not (
+                    request.path == "/api/v1/notifications/read" and request.method == "PATCH"):
+                return json_error("見学用アカウントでは閲覧だけができます", 403)
             g.account = row
             return handler(*args, **kwargs)
         if CLOUDFLARE_AUTH_ONLY:

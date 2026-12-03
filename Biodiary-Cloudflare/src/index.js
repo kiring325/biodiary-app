@@ -58,6 +58,7 @@ function accountJson(row) {
     registeredAt: row.registered_at,
     communityMember: Boolean(row.community_joined),
     communityId: communityOf(row),
+    readOnly: Boolean(row.read_only),
     guideSeenAt: row.onboarding_guide_seen_at || 0,
     avatarUrl: row.avatar_updated_at ? `/api/v1/community/members/${encodeURIComponent(row.account_code)}/avatar` : '',
     avatarUpdatedAt: row.avatar_updated_at,
@@ -218,6 +219,7 @@ async function signIdentity(env, account) {
     accountId: account.account_code, loginName: account.login_name, displayName: account.display_name,
     message: account.message, registeredAt: account.registered_at,
     communityMember: Boolean(account.community_joined), communityId: communityOf(account),
+    readOnly: Boolean(account.read_only),
     expiresAt: nowSeconds() + 60,
   };
   const payload = base64url(encoder.encode(JSON.stringify(claims)));
@@ -264,12 +266,22 @@ function allowedOrigin(origin, configured) {
   });
 }
 
+// 見学専用アカウントでも行ってよい書き込み（自分のログアウト・初回ガイドの表示済み・通知の既読）
+const READ_ONLY_ALLOWED_WRITES = new Set([
+  'POST /api/v1/auth/logout',
+  'POST /api/v1/account/me/guide-seen',
+  'PATCH /api/v1/notifications/read',
+]);
+
 async function handle(request, env) {
   const url = new URL(request.url), path = url.pathname;
   if (path === '/api/v1/status' && request.method === 'GET') return reply({ service: 'Biodiary API', version: 2 });
   if (path === '/api/v1/auth/register' && request.method === 'POST') return register(request, env);
   if (path === '/api/v1/auth/login' && request.method === 'POST') return login(request, env);
   const account = await currentAccount(request, env);
+  if (account.read_only && !['GET', 'HEAD'].includes(request.method) &&
+      !READ_ONLY_ALLOWED_WRITES.has(`${request.method} ${path}`))
+    throw new ApiError(403, '見学用アカウントでは閲覧だけができます');
   if (path === '/api/v1/community' && ['GET', 'PATCH'].includes(request.method))
     return communitySettings(request, env, account);
   if (path === '/api/v1/auth/pi-ticket' && request.method === 'GET')
