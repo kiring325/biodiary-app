@@ -51,7 +51,7 @@ object ObservationStore {
                     longitude = item.getDouble("longitude"),
                     place = item.optString("place"),
                     comment = item.optString("comment"),
-                    category = LifeCategory.fromStorage(item.optString("category", LifeCategory.OTHER.name)),
+                    category = LifeCategory.fromStorage(item.optString("category", LifeCategory.DEFAULT.name)),
                     species = item.optString("species"),
                     speciesScientificName = item.optString("speciesScientificName"),
                     genus = item.optString("genus"),

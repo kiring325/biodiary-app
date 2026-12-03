@@ -1,0 +1,9 @@
+{
+  "_説明": "アプリ全体の基本色。Web版はCSS変数、Android版はComposeの色として使われます。",
+  "background": "#203620",
+  "panel": "#3B663B",
+  "navigation": "#232916",
+  "surfaceDark": "#141611",
+  "dialog": "#121A00",
+  "accent": "#D9D917"
+}

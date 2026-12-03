@@ -18,6 +18,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// 配布用（release）APKの署名設定。keystore.properties はリポジトリに入れない（.gitignore 済み）。
+// 書き方は BUILD.md の「製品版（release）APKを作る」を参照。
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val hasReleaseKeystore = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !keystoreProperties.getProperty(it).isNullOrBlank() }
+
 android {
     namespace = "jp.morinote.app"
     compileSdk = 36
@@ -26,9 +35,27 @@ android {
         applicationId = "jp.morinote.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         buildConfigField("String", "BIODIARY_API_URL", "\"${biodiaryApiUrl.replace("\\", "").replace("\"", "")}\"")
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (hasReleaseKeystore) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures { compose = true; buildConfig = true }

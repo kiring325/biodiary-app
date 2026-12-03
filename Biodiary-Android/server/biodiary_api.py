@@ -32,24 +32,11 @@ SESSION_DAYS = max(1, int(os.environ.get("BIODIARY_SESSION_DAYS", "30")))
 WEB_ORIGINS = {item.strip() for item in os.environ.get("BIODIARY_WEB_ORIGINS", "").split(",") if item.strip()}
 IDENTITY_SECRET = os.environ.get("BIODIARY_CLOUDFLARE_IDENTITY_SECRET", "")
 CLOUDFLARE_AUTH_ONLY = os.environ.get("BIODIARY_CLOUDFLARE_AUTH_ONLY", "0") == "1"
-PREFECTURE_CAPITALS = dict([
-    ("北海道", (43.0618, 141.3545)), ("青森県", (40.8244, 140.7400)), ("岩手県", (39.7036, 141.1527)),
-    ("宮城県", (38.2682, 140.8694)), ("秋田県", (39.7186, 140.1024)), ("山形県", (38.2404, 140.3633)),
-    ("福島県", (37.7503, 140.4676)), ("茨城県", (36.3418, 140.4468)), ("栃木県", (36.5658, 139.8836)),
-    ("群馬県", (36.3911, 139.0608)), ("埼玉県", (35.8617, 139.6455)), ("千葉県", (35.6074, 140.1065)),
-    ("東京都", (35.6895, 139.6917)), ("神奈川県", (35.4478, 139.6425)), ("新潟県", (37.9161, 139.0364)),
-    ("富山県", (36.6953, 137.2113)), ("石川県", (36.5947, 136.6256)), ("福井県", (36.0652, 136.2216)),
-    ("山梨県", (35.6642, 138.5684)), ("長野県", (36.6513, 138.1810)), ("岐阜県", (35.3912, 136.7223)),
-    ("静岡県", (34.9769, 138.3831)), ("愛知県", (35.1802, 136.9066)), ("三重県", (34.7303, 136.5086)),
-    ("滋賀県", (35.0045, 135.8686)), ("京都府", (35.0212, 135.7556)), ("大阪府", (34.6863, 135.5200)),
-    ("兵庫県", (34.6913, 135.1830)), ("奈良県", (34.6851, 135.8049)), ("和歌山県", (34.2261, 135.1675)),
-    ("鳥取県", (35.5039, 134.2377)), ("島根県", (35.4723, 133.0505)), ("岡山県", (34.6551, 133.9195)),
-    ("広島県", (34.3853, 132.4553)), ("山口県", (34.1859, 131.4714)), ("徳島県", (34.0658, 134.5593)),
-    ("香川県", (34.3401, 134.0434)), ("愛媛県", (33.8416, 132.7657)), ("高知県", (33.5597, 133.5311)),
-    ("福岡県", (33.6064, 130.4183)), ("佐賀県", (33.2494, 130.2988)), ("長崎県", (32.7503, 129.8779)),
-    ("熊本県", (32.7898, 130.7417)), ("大分県", (33.2382, 131.6126)), ("宮崎県", (31.9111, 131.4239)),
-    ("鹿児島県", (31.5602, 130.5581)), ("沖縄県", (26.2124, 127.6809)),
-])
+# 分類と都道府県は shared/*.json から scripts/sync_shared.py で生成した shared_config.json を読む。
+# Piへ配置するときは、このファイルと同じフォルダに shared_config.json も置いてください。
+SHARED_CONFIG = json.loads((BASE_DIR / "shared_config.json").read_text(encoding="utf-8"))
+PREFECTURE_CAPITALS = {name: tuple(point) for name, point in SHARED_CONFIG["prefectureCapitals"].items()}
+ACCEPTED_CATEGORIES = frozenset(SHARED_CONFIG["acceptedCategories"])
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4 * MAX_UPLOAD_BYTES + 64 * 1024
@@ -443,13 +430,7 @@ def validate_observation(payload: dict[str, Any], forced_id: str | None = None) 
     name = text_field("name", 200)
     if not name or not name.strip():
         return None
-    categories = {
-        "PLANT", "BIRD", "INSECT", "MAMMAL", "FISH", "REPTILE", "AMPHIBIAN", "FUNGI", "OTHER",
-        "REPTILE_AMPHIBIAN", "LEGACY_REPTILE_AMPHIBIAN",
-        "植物", "鳥類", "昆虫", "哺乳類", "魚類", "爬虫類", "両生類", "菌類", "その他",
-        "爬虫類・両生類", "爬虫類・両生類（旧記録）",
-    }
-    if not isinstance(payload.get("category"), str) or payload["category"] not in categories:
+    if not isinstance(payload.get("category"), str) or payload["category"] not in ACCEPTED_CATEGORIES:
         return None
     result: dict[str, Any] = {
         "id": observation_id,

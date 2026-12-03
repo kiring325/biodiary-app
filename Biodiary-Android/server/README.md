@@ -67,5 +67,6 @@ python3 -m unittest discover -s tests
 | ファイル | 内容 |
 |---|---|
 | `biodiary_api.py` | API 本体 |
+| `shared_config.json` | 受け付けるジャンルと都道府県の座標。リポジトリ直下の `shared/` から `scripts/sync_shared.py` で生成する。**`biodiary_api.py` と同じフォルダに置かないと起動しない** |
 | `biodiary-api.service`、`cloudflare-systemd.conf` | systemd の設定の見本 |
 | `export_cloudflare_accounts.py` など | 旧方式（Pi でアカウントを管理していた頃）から Cloudflare へ移行する際に使ったスクリプト |

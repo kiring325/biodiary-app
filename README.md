@@ -131,6 +131,9 @@ flowchart TB
 | [`Biodiary-Android/server`](Biodiary-Android/server/README.md) | Raspberry Pi 用の写真・共有 API（Flask）とテスト |
 | [`Biodiary-Web`](Biodiary-Web/README.md) | ブラウザ版（静的ファイル一式） |
 | [`Biodiary-Cloudflare`](Biodiary-Cloudflare/README.md) | Cloudflare Worker、D1 マイグレーション、招待コード発行スクリプト |
+| [`shared`](shared/README.md) | Android・ブラウザ版・写真サーバーで共通の定義（ジャンル・季節・時間帯・基本色・都道府県・更新履歴）の正本 |
+| `scripts/sync_shared.py` | `shared/` の JSON から各クライアント用の定義ファイルを生成するスクリプト |
+| [`BUILD.md`](BUILD.md) | ビルドと公開の手順 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 更新履歴 |
 
 各フォルダの README に、それぞれの構成と技術的な詳細を記載しています。Worker や写真サーバーの URL など環境ごとの値はリポジトリに含めず、見本ファイル（`wrangler.example.toml`、`config.example.js`）と `local.properties` で設定する方式にしています。

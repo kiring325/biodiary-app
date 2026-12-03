@@ -1,0 +1,9 @@
+{
+  "_説明": "季節。months は 1〜12 月。id は保存に使うので変えないでください。",
+  "items": [
+    { "id": "SPRING", "label": "春", "range": "3–5月", "months": [3, 4, 5], "color": "#B86E81" },
+    { "id": "SUMMER", "label": "夏", "range": "6–8月", "months": [6, 7, 8], "color": "#42815E" },
+    { "id": "AUTUMN", "label": "秋", "range": "9–11月", "months": [9, 10, 11], "color": "#B8803D" },
+    { "id": "WINTER", "label": "冬", "range": "12–2月", "months": [12, 1, 2], "color": "#5D87A2" }
+  ]
+}

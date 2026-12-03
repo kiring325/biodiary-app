@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta name="theme-color" content="#29301a">
+  <meta name="theme-color" content="#232916">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="写真と地図で、自然の観察を記録するいきもの手帖">
@@ -12,6 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="assets/leaflet.css">
   <link rel="stylesheet" href="styles.css">
+  <script src="shared-config.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -34,7 +35,7 @@
 
       <section id="book-view" class="view">
         <div class="section-heading"><div><p class="eyebrow">FIELD GUIDE</p><h1>図鑑</h1></div><button id="book-add" class="primary-button">＋ 記録する</button></div>
-        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"><select id="book-category" aria-label="ジャンル"><option value="">すべてのジャンル</option><option>植物</option><option>鳥類</option><option>昆虫</option><option>哺乳類</option><option>魚類</option><option>爬虫類</option><option>両生類</option><option>菌類</option><option>その他</option></select><select id="book-sort" aria-label="図鑑の並び順"><option value="newest">新しい順</option><option value="name">あいうえお順</option><option value="oldest">古い順</option></select></div>
+        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"><select id="book-category" aria-label="ジャンル"><option value="">すべてのジャンル</option></select><select id="book-sort" aria-label="図鑑の並び順"><option value="newest">新しい順</option><option value="name">あいうえお順</option><option value="oldest">古い順</option></select></div>
         <div id="book-share-filters" class="custom-filters"></div>
         <div id="book-grid" class="book-grid"></div>
       </section>

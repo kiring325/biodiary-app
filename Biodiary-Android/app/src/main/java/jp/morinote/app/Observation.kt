@@ -1,54 +1,6 @@
 package jp.morinote.app
 
-import java.util.Calendar
-
-enum class Season(val label: String, val range: String) {
-    SPRING("春", "3–5月"), SUMMER("夏", "6–8月"), AUTUMN("秋", "9–11月"), WINTER("冬", "12–2月");
-
-    companion object {
-        fun fromDate(timeMillis: Long): Season {
-            val month = Calendar.getInstance().apply { timeInMillis = timeMillis }.get(Calendar.MONTH) + 1
-            return when (month) {
-                in 3..5 -> SPRING
-                in 6..8 -> SUMMER
-                in 9..11 -> AUTUMN
-                else -> WINTER
-            }
-        }
-    }
-}
-
-enum class LifeCategory(val label: String) {
-    PLANT("植物"), BIRD("鳥類"), INSECT("昆虫"), MAMMAL("哺乳類"), FISH("魚類"),
-    REPTILE("爬虫類"), AMPHIBIAN("両生類"), FUNGI("菌類"), OTHER("その他"),
-    LEGACY_REPTILE_AMPHIBIAN("爬虫類・両生類（旧記録）");
-
-    companion object {
-        val selectableEntries: List<LifeCategory>
-            get() = entries.filterNot { it == LEGACY_REPTILE_AMPHIBIAN }
-
-        fun fromStorage(value: String): LifeCategory = when (value) {
-            "REPTILE_AMPHIBIAN" -> LEGACY_REPTILE_AMPHIBIAN
-            else -> entries.firstOrNull { it.name == value || it.label == value } ?: OTHER
-        }
-    }
-}
-
-enum class TimeBand(val label: String) {
-    MORNING("朝"), DAY("昼"), EVENING("夕方"), NIGHT("夜");
-
-    companion object {
-        fun fromDate(timeMillis: Long): TimeBand {
-            val hour = Calendar.getInstance().apply { timeInMillis = timeMillis }.get(Calendar.HOUR_OF_DAY)
-            return when (hour) {
-                in 5..10 -> MORNING
-                in 11..15 -> DAY
-                in 16..18 -> EVENING
-                else -> NIGHT
-            }
-        }
-    }
-}
+// Season / LifeCategory / TimeBand は shared/*.json から生成した SharedConfig.kt にあります。
 
 data class Observation(
     val id: String,
@@ -59,7 +11,7 @@ data class Observation(
     val longitude: Double,
     val place: String = "",
     val comment: String = "",
-    val category: LifeCategory = LifeCategory.OTHER,
+    val category: LifeCategory = LifeCategory.DEFAULT,
     val species: String = "",
     val speciesScientificName: String = "",
     val genus: String = "",

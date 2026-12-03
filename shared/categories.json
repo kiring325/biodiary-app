@@ -1,0 +1,16 @@
+{
+  "_説明": "生きもののジャンル。並び順がそのまま画面の並び順になります。id は保存・通信に使うので、一度使ったら変えないでください。編集後は python3 scripts/sync_shared.py を実行します。",
+  "default": "OTHER",
+  "items": [
+    { "id": "PLANT", "label": "植物", "color": "#739B72" },
+    { "id": "BIRD", "label": "鳥類", "color": "#7A94C2" },
+    { "id": "INSECT", "label": "昆虫", "color": "#D99648" },
+    { "id": "MAMMAL", "label": "哺乳類", "color": "#BB7797" },
+    { "id": "FISH", "label": "魚類", "color": "#4DB6AC" },
+    { "id": "REPTILE", "label": "爬虫類", "color": "#A0B85A" },
+    { "id": "AMPHIBIAN", "label": "両生類", "color": "#6FC2D0" },
+    { "id": "FUNGI", "label": "菌類", "color": "#AC8ACB" },
+    { "id": "OTHER", "label": "その他", "color": "#A5A5A5" },
+    { "id": "LEGACY_REPTILE_AMPHIBIAN", "label": "爬虫類・両生類（旧記録）", "color": "#BEB45E", "selectable": false, "aliases": ["REPTILE_AMPHIBIAN", "爬虫類・両生類"] }
+  ]
+}

@@ -8,3 +8,6 @@ secrets.properties
 server/__pycache__/
 server/*.pyc
 server/data/
+keystore.properties
+*.jks
+*.keystore

@@ -34,6 +34,10 @@ Kotlin と Jetpack Compose で作成した、Biodiary の Android アプリで�
 
 3. `app` の実行構成をエミュレーターまたは端末で起動します。
 
+配布用（release）APKの作り方と署名の設定は [BUILD.md](BUILD.md) を参照してください。
+
+ジャンル・季節・時間帯・基本色・都道府県の定義は、リポジトリ直下の [`shared/`](../shared/README.md) から生成した `SharedConfig.kt` にあります。直接編集せず、`shared/` の JSON を変えて `python scripts/sync_shared.py` を実行してください。
+
 アプリの内部 ID（`jp.morinote.app`）は開発初期の仮称の名残です。インストール済みのアプリを更新できるよう、変更していません。
 
 ## 関連

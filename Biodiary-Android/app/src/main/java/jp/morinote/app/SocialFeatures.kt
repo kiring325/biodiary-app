@@ -31,7 +31,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val SocialGold = Color(0xFFD9D917)
+private val SocialGold = Color(ThemeColors.ACCENT)
 private fun socialDate(value: Long) = if (value > 0) SimpleDateFormat("yyyy/M/d HH:mm", Locale.JAPAN).format(Date(value)) else "未取得"
 
 @Composable

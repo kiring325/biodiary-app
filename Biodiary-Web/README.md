@@ -33,6 +33,10 @@ HTTPS（または localhost）で配信してください。カメラ・位置�
 
 接続先（Cloudflare Worker）の URL はリポジトリに含めていません。`config.example.js` を `config.js` という名前でコピーして URL を書くか、画面の「接続先設定」に入力してください。
 
+## 共通定義
+
+ジャンル・季節・時間帯・基本色・都道府県・更新履歴は、リポジトリ直下の [`shared/`](../shared/README.md) が正本です。`shared-config.js` と `release-history.json` は `python scripts/sync_shared.py` で生成されるので、直接編集しないでください。
+
 ## ライセンス表記
 
 Leaflet のライセンスは [assets/LEAFLET-LICENSE.txt](assets/LEAFLET-LICENSE.txt) を参照してください。地図データは © OpenStreetMap contributors です。

@@ -119,17 +119,14 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 
-private val Spring = Color(0xFFB86E81)
-private val Summer = Color(0xFF42815E)
-private val Autumn = Color(0xFFB8803D)
-private val Winter = Color(0xFF5D87A2)
-private val Forest = Color(0xFF203620)
-private val Paper = Color(0xFF203620)
-private val PanelGreen = Color(0xFF3B663B)
-private val NavigationOlive = Color(0xFF232916)
-private val ObservationDark = Color(0xFF141611)
-private val DialogBackground = Color(0xFF121A00)
-private val CardText = Color(0xFFD9D917)
+// 色の値は shared/theme.json から生成した ThemeColors にあります。
+private val Forest = Color(ThemeColors.BACKGROUND)
+private val Paper = Color(ThemeColors.BACKGROUND)
+private val PanelGreen = Color(ThemeColors.PANEL)
+private val NavigationOlive = Color(ThemeColors.NAVIGATION)
+private val ObservationDark = Color(ThemeColors.SURFACE_DARK)
+private val DialogBackground = Color(ThemeColors.DIALOG)
+private val CardText = Color(ThemeColors.ACCENT)
 private val MutedWhite = Color.White
 
 private enum class MainTab { MAP, ENCYCLOPEDIA, COMMUNITY, PERSONAL }
@@ -192,38 +189,14 @@ private fun tagColor(hex: String): Color = runCatching {
     ))
 }.getOrDefault(Forest)
 
-internal val LifeCategory.colorHex: String
-    get() = when (this) {
-        LifeCategory.PLANT -> "#739B72"
-        LifeCategory.BIRD -> "#7A94C2"
-        LifeCategory.INSECT -> "#D99648"
-        LifeCategory.MAMMAL -> "#BB7797"
-        LifeCategory.FISH -> "#4DB6AC"
-        LifeCategory.REPTILE -> "#A0B85A"
-        LifeCategory.AMPHIBIAN -> "#6FC2D0"
-        LifeCategory.FUNGI -> "#AC8ACB"
-        LifeCategory.OTHER -> "#A5A5A5"
-        LifeCategory.LEGACY_REPTILE_AMPHIBIAN -> "#BEB45E"
-    }
-
 internal val LifeCategory.color: Color
     get() = tagColor(colorHex)
 
 private val Season.color: Color
-    get() = when (this) {
-        Season.SPRING -> Spring
-        Season.SUMMER -> Summer
-        Season.AUTUMN -> Autumn
-        Season.WINTER -> Winter
-    }
+    get() = Color(colorArgb)
 
 private val TimeBand.color: Color
-    get() = when (this) {
-        TimeBand.MORNING -> Color(0xFFB88C37)
-        TimeBand.DAY -> Color(0xFFC46E3A)
-        TimeBand.EVENING -> Color(0xFFAB5870)
-        TimeBand.NIGHT -> Color(0xFF4C5B7B)
-    }
+    get() = Color(colorArgb)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
