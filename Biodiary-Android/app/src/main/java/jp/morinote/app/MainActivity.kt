@@ -2315,6 +2315,16 @@ private fun OsmMap(
                 }
                 false
             }
+            // 絞り込みの行の表示・非表示などで地図の枠の大きさが変わったら、地図の大きさも合わせ直す。
+            // 合わせないと、地図が最初の大きさのまま枠の上端に寄って、上にずれて見える。
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val width = right - left
+                val height = bottom - top
+                if (width > 0 && height > 0 && (width != oldRight - oldLeft || height != oldBottom - oldTop)) {
+                    val density = resources.displayMetrics.density
+                    post { evaluateJavascript("window.moriSetSize && window.moriSetSize(${width / density},${height / density});", null) }
+                }
+            }
             // Emulator GPU logs show missing render nodes; use software composition there.
             if (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") {
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
