@@ -124,3 +124,13 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .announcement-item small{font-size:10px;color:#c9d1bf}
 .announcement-item .notification-unread-dot{position:absolute;top:14px;right:12px;width:8px;height:8px;margin:0}
 .announcement-item:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
+
+/* 行ごとの「すべて表示」：押すと折り返して全部のボタンを表示する */
+.row-toggle{flex:0 0 auto;align-self:flex-start;min-height:30px;margin-top:2px;padding:0 10px;border:1px solid #ffffff55;border-radius:999px;background:transparent;color:#e5eadb;font-size:11px;white-space:nowrap;cursor:pointer}
+.row-toggle[hidden]{display:none}
+.row-toggle:hover{background:#ffffff12}
+.row-toggle:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
+.chip-row.expanded{flex-wrap:wrap;overflow:visible;row-gap:6px}
+.custom-filter-row{align-items:flex-start}
+.custom-filter-row>span{padding-top:7px}
+.custom-filter-row .group-filter-actions{align-self:center}
