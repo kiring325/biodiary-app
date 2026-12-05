@@ -23,10 +23,11 @@
     <main>
       <section id="map-view" class="view active">
         <div class="section-heading"><div><p class="eyebrow">MY NATURE ALBUM</p><h1>観察記録</h1></div><div class="button-row"><button id="bulk-share" class="secondary-button">まとめて共有</button><button id="add-observation" class="primary-button">＋ 記録する</button><button id="map-new-tag-group" class="secondary-button">＋ タググループ</button></div></div>
-        <div class="map-tools"><div id="season-filters" class="chip-row" aria-label="季節フィルター"></div></div>
+        <div class="map-tools"><div class="custom-filter-row season-filter-row"><span>季節</span><div id="season-filters" class="chip-row" aria-label="季節フィルター"></div></div></div>
         <div id="builtin-filters" class="custom-filters"></div>
-        <div id="custom-filters" class="custom-filters"></div>
-        <div id="share-filters" class="custom-filters"></div>
+        <div id="custom-filters" class="custom-filters filter-extra"></div>
+        <div id="share-filters" class="custom-filters filter-extra"></div>
+        <button type="button" id="filter-toggle" class="filter-toggle" aria-expanded="false" aria-controls="builtin-filters custom-filters share-filters"></button>
         <div id="map-wrap"><div id="map" aria-label="観察記録の地図"></div><div id="map-loading" class="map-loading">地図を読み込んでいます…</div></div>
         <div id="map-summary" class="map-summary"></div>
         <div class="map-legend"><span id="genre-legend" class="genre-legend"></span><span class="attribution">© OpenStreetMap contributors</span></div>
@@ -79,14 +80,14 @@
           <button id="save-profile" class="primary-button wide">プロフィールを保存</button>
           <button id="server-logout" class="secondary-button wide">ログアウト</button>
         </article>
-        <article class="profile-card backup-card"><h2>端末内バックアップ</h2><p>記録をJSONファイルに書き出して、別の端末に読み込めます。</p><div class="button-row"><button id="export-data" class="secondary-button">バックアップを書き出す</button><button id="import-data" class="secondary-button">読み込む</button><input id="import-file" type="file" accept="application/json" hidden></div><small>写真も含めたバックアップファイルを作成します。大きな写真が多い場合、ファイルサイズにご注意ください。</small></article>
+        <article class="profile-card backup-card"><h2>端末内バックアップ</h2><p>記録をJSONファイルに書き出して、別の端末に読み込めます。</p><div class="button-row"><button id="export-data" class="secondary-button" aria-label="バックアップを書き出す">書き出す</button><button id="import-data" class="secondary-button" aria-label="バックアップを読み込む">読み込む</button><input id="import-file" type="file" accept="application/json" hidden></div><small>写真も含めたバックアップファイルを作成します。大きな写真が多い場合、ファイルサイズにご注意ください。</small></article>
         <article class="profile-card tag-settings"><div class="settings-title"><h2>タググループ</h2><button id="new-tag-group" class="secondary-button">＋ グループ</button></div><div id="tag-group-list"></div></article>
         <p class="license-note">地図データ：© OpenStreetMap contributors · ODbL</p>
         <article class="profile-card"><h2>Android版をダウンロード</h2><p>公開中の最新版APKをダウンロードできます。Android端末向けです。</p><a class="primary-button apk-download-link" href="/Biodiary-latest.apk" download="Biodiary-latest.apk">最新版APKをダウンロード</a></article>
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="メインメニュー"><button class="nav-item selected" data-view="map-view"><span>⌖</span>地図</button><button class="nav-item" data-view="book-view"><span>▦</span>図鑑</button><button class="nav-item" data-view="community-view"><span>◎</span>コミュニティ</button><button class="nav-item" data-view="account-view"><span>◉</span>アカウント</button></nav>
+    <nav class="bottom-nav" aria-label="メインメニュー"><button class="nav-item selected" data-view="map-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg></span>地図</button><button class="nav-item" data-view="book-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19"/><path d="M9 8h7M9 11.5h5"/></svg></span>図鑑</button><button class="nav-item" data-view="community-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.6.2 4.5 2.1 4.5 4.9"/></svg></span>コミュニティ</button><button class="nav-item" data-view="account-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3.2"/><path d="M6 19c1.3-2.4 3.4-3.6 6-3.6s4.7 1.2 6 3.6"/></svg></span>アカウント</button></nav>
   </div>
   <div id="modal-root"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

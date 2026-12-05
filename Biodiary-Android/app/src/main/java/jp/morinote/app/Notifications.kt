@@ -46,6 +46,11 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
     var busy by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var unread by remember { mutableStateOf(0) }
+    // 運営からのお知らせ（いいね・コメントとは別に数える）
+    var announcementUnread by remember { mutableStateOf(0) }
+    var announcements by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var openAnnouncement by remember { mutableStateOf<Long?>(null) }
+    val totalUnread = unread + announcementUnread
     var newest by remember { mutableLongStateOf(0) }
     var before by remember { mutableStateOf<Long?>(null) }
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -66,6 +71,11 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
         }.build()
     }
 
+    fun applyCounts(response: JSONObject) {
+        unread = response.optInt("unreadCount").coerceAtLeast(0)
+        announcementUnread = response.optInt("announcementUnreadCount").coerceAtLeast(0)
+    }
+
     suspend fun load(cursor: Long? = null) {
         if (session?.communityMember != true || busy) return
         busy = true; error = ""
@@ -74,7 +84,10 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
             val array = response.optJSONArray("notifications")
             val page = (0 until (array?.length() ?: 0)).mapNotNull { array?.optJSONObject(it) }
             rows = (if (cursor == null) page else rows + page).distinctBy { it.getLong("id") }
-            unread = response.optInt("unreadCount").coerceAtLeast(0)
+            applyCounts(response)
+            if (cursor == null) response.optJSONArray("announcements")?.let { list ->
+                announcements = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+            }
             newest = response.optLong("newestId")
             before = response.optLong("nextBefore").takeIf { response.optBoolean("hasMore") && it > 0 }
             loaded = true
@@ -93,10 +106,10 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
 
     IconButton(onClick = { open = true; scope.launch { load() } }) {
         BadgedBox(badge = {
-            if (unread > 0) Badge(containerColor = Color(0xFFCE4242), contentColor = Color.White) {
-                Text(if (unread > 99) "99+" else "$unread")
+            if (totalUnread > 0) Badge(containerColor = Color(0xFFCE4242), contentColor = Color.White) {
+                Text(if (totalUnread > 99) "99+" else "$totalUnread")
             }
-        }) { Icon(bell, contentDescription = "通知を開く・未読${unread}件", tint = Color.White) }
+        }) { Icon(bell, contentDescription = "通知を開く・未読${totalUnread}件", tint = Color.White) }
     }
     if (!open) return
     AlertDialog(
@@ -107,16 +120,17 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                 if (session?.communityMember != true) {
                     Text(if (session == null) "ログインすると通知を確認できます。" else "コミュニティに参加すると、コメント・返信・いいねの通知を確認できます。")
                 } else {
-                    Text("未読${unread}件", style = MaterialTheme.typography.bodySmall)
+                    Text("未読${totalUnread}件", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(enabled = !busy, onClick = { scope.launch { load() } }) { Text("更新") }
-                        TextButton(enabled = !busy && unread > 0 && newest > 0, onClick = {
+                        TextButton(enabled = !busy && ((unread > 0 && newest > 0) || announcementUnread > 0), onClick = {
                             scope.launch {
                                 busy = true; error = ""
                                 val snapshot = newest
                                 try {
                                     val result = BiodiaryApi.readNotifications(session, throughId = snapshot)
-                                    unread = result.optInt("unreadCount").coerceAtLeast(0)
+                                    applyCounts(result)
+                                    announcements = announcements.map { JSONObject(it.toString()).put("read", true) }
                                     rows = rows.map { if (it.getLong("id") <= snapshot) JSONObject(it.toString()).put("read", true) else it }
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { error = e.message ?: "既読にできませんでした" }
@@ -126,8 +140,40 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (error.isNotBlank()) Text(error, color = Color(0xFFFF9B9B), style = MaterialTheme.typography.bodySmall)
-                    if (loaded && rows.isEmpty() && !busy) Text("通知はまだありません。")
+                    if (loaded && rows.isEmpty() && announcements.isEmpty() && !busy) Text("通知はまだありません。")
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 410.dp)) {
+                        items(announcements, key = { "announcement-" + it.getLong("id") }) { item ->
+                            val id = item.getLong("id")
+                            val read = item.optBoolean("read")
+                            val expanded = openAnnouncement == id
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(MaterialTheme.shapes.medium)
+                                .background(if (read) gold.copy(alpha = .06f) else gold.copy(alpha = .16f))
+                                .clickable(enabled = !busy, onClickLabel = if (expanded) "お知らせを閉じる" else "お知らせの全文を表示") {
+                                    openAnnouncement = if (expanded) null else id
+                                    if (!read) scope.launch {
+                                        announcements = announcements.map { if (it.getLong("id") == id) JSONObject(it.toString()).put("read", true) else it }
+                                        try { applyCounts(BiodiaryApi.readNotifications(session, announcementIds = listOf(id))) }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) {
+                                            announcements = announcements.map { if (it.getLong("id") == id) JSONObject(it.toString()).put("read", false) else it }
+                                            error = e.message ?: "お知らせを既読にできませんでした"
+                                        }
+                                    }
+                                }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("お知らせ", color = Color(0xFF21240E), style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.clip(CircleShape).background(gold).padding(horizontal = 8.dp, vertical = 2.dp))
+                                    Spacer(Modifier.weight(1f))
+                                    if (!read) Box(Modifier.size(7.dp).clip(CircleShape).background(gold))
+                                }
+                                Text(item.optString("title"), style = MaterialTheme.typography.titleSmall)
+                                val body = item.optString("body")
+                                if (expanded) Text(body, style = MaterialTheme.typography.bodySmall)
+                                else Text(body.replace(Regex("\\s+"), " "), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(SimpleDateFormat("M/d HH:mm", Locale.JAPAN).format(Date(item.optLong("createdAt"))) +
+                                    if (expanded) "" else "・タップで全文を表示", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                         items(rows, key = { it.getLong("id") }) { item ->
                             val actor = item.optJSONObject("actor") ?: JSONObject()
                             val member = members.firstOrNull { it.accountId == actor.optString("accountId") }
@@ -145,7 +191,7 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                                         try {
                                             val observation = BiodiaryApi.sharedObservation(context, session, item.getString("observationId"))
                                             val result = BiodiaryApi.readNotifications(session, ids = listOf(item.getLong("id")))
-                                            unread = result.optInt("unreadCount").coerceAtLeast(0)
+                                            applyCounts(result)
                                             rows = rows.map { if (it.getLong("id") == item.getLong("id")) JSONObject(it.toString()).put("read", true) else it }
                                             open = false
                                             currentOnObservation(observation)
