@@ -10,8 +10,8 @@
 
 export default {
   // アプリのバージョン。リリースのたびに両方を上げる（versionCode は Android の更新判定に使う整数）
-  version: '0.1.3',
-  versionCode: 4,
+  version: '0.1.4',
+  versionCode: 5,
 
   // ジャンル。並び順がそのまま画面の並び順になる。
   //   code  … サーバーや保存データで使う内部名。一度使ったら変えないこと（変えると既存の記録が「その他」になる）
@@ -21,7 +21,8 @@ export default {
   //   selectable  … false にすると、新しく選べなくなる（昔の記録の表示用）
   // 新しいジャンルを足したときは、Raspberry Pi を先に更新すること（古い Pi は知らないジャンルを受け付けない）
   categories: [
-    { code: 'PLANT', label: '植物', color: '#739B72' },
+    { code: 'WOOD', label: '木本', color: '#B08A40' },
+    { code: 'HERB', label: '草本', color: '#8FB38F' },
     { code: 'BIRD', label: '鳥類', color: '#7A94C2' },
     { code: 'INSECT', label: '昆虫', color: '#D99648' },
     { code: 'MAMMAL', label: '哺乳類', color: '#BB7797' },
@@ -29,7 +30,16 @@ export default {
     { code: 'REPTILE', label: '爬虫類', color: '#A0B85A' },
     { code: 'AMPHIBIAN', label: '両生類', color: '#6FC2D0' },
     { code: 'FUNGI', label: '菌類', color: '#AC8ACB' },
+    { code: 'CRUSTACEAN', label: '甲殻類', color: '#D07A6A' },
+    { code: 'MOLLUSK', label: '軟体動物', color: '#D58AE0' },
+    { code: 'ECHINODERM', label: '棘皮動物', color: '#667180' },
+    { code: 'CNIDARIAN', label: '刺胞動物', color: '#7B86F0' },
+    { code: 'ANNELID', label: '環形動物', color: '#C8507A' },
+    { code: 'ARACHNID', label: 'クモ類', color: '#A8603C' },
     { code: 'OTHER', label: 'その他', color: '#A5A5A5' },
+    // ver0.1.4 で「木本」「草本」に分けたので、それまでの「植物」の記録は旧記録として表示する
+    { code: 'PLANT', label: '植物（旧記録）', color: '#739B72',
+      aliases: ['植物'], selectable: false },
     { code: 'LEGACY_REPTILE_AMPHIBIAN', label: '爬虫類・両生類（旧記録）', color: '#BEB45E',
       aliases: ['REPTILE_AMPHIBIAN', '爬虫類・両生類'], selectable: false },
   ],
@@ -71,6 +81,20 @@ export default {
   // 更新履歴（新しい順）。version がある項目はアプリ内の「更新履歴」と CHANGELOG.md の両方に、
   // version がない項目（サーバー側だけの更新）は CHANGELOG.md にだけ載る
   releases: [
+  {
+    version: '0.1.4',
+    date: '2026-12-05',
+    changes: [
+      "ジャンル「植物」を「木本」と「草本」に分けました。これまで「植物」で登録した記録は「植物（旧記録）」として表示されます。編集画面で「木本」か「草本」を選び直せます。",
+      "ジャンルに「甲殻類」「軟体動物」「棘皮動物」「刺胞動物」「環形動物」「クモ類」を追加しました。",
+      "ブラウザ版に見学用リンクを追加しました。URL の末尾に ?guest を付けて開くと、見学用アカウントで自動的にログインし、コミュニティの記録を見られます。",
+      "見学用アカウントに対応しました。地図・図鑑・投稿の詳細・コメント・メンバー一覧を見られます。投稿・コメント・いいね・プロフィールの変更はできず、操作すると案内を表示します。",
+      "ブラウザ版の季節（春・夏・秋・冬）の色を、Android版と同じ色にそろえました。",
+      "ブラウザ版で、以前の「爬虫類・両生類」で共有された記録を「爬虫類・両生類（旧記録）」として、Android版と同じ名前と色で表示するようにしました。",
+      "ジャンル・季節・時間帯・バージョン・更新履歴の定義をAndroid版とブラウザ版で共通にし、表示が食い違わないようにしました。",
+      "ver0.1.2 の更新履歴に、記載が漏れていた2項目を追加しました。",
+    ],
+  },
   {
     // サーバー側だけの更新（version なし）は CHANGELOG.md にだけ載り、アプリ内の更新履歴には出ない
     title: '見学専用アカウント',

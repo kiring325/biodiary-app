@@ -1,11 +1,18 @@
 // 自動生成ファイル。直接編集しないこと（shared/definitions.mjs を直して node shared/sync.mjs を実行する）
 window.BIODIARY_SHARED = {
-  "version": "0.1.3",
+  "version": "0.1.4",
   "categories": [
     {
-      "code": "PLANT",
-      "label": "植物",
-      "color": "#739B72",
+      "code": "WOOD",
+      "label": "木本",
+      "color": "#B08A40",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "HERB",
+      "label": "草本",
+      "color": "#8FB38F",
       "aliases": [],
       "selectable": true
     },
@@ -59,11 +66,62 @@ window.BIODIARY_SHARED = {
       "selectable": true
     },
     {
+      "code": "CRUSTACEAN",
+      "label": "甲殻類",
+      "color": "#D07A6A",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "MOLLUSK",
+      "label": "軟体動物",
+      "color": "#D58AE0",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ECHINODERM",
+      "label": "棘皮動物",
+      "color": "#667180",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "CNIDARIAN",
+      "label": "刺胞動物",
+      "color": "#7B86F0",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ANNELID",
+      "label": "環形動物",
+      "color": "#C8507A",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ARACHNID",
+      "label": "クモ類",
+      "color": "#A8603C",
+      "aliases": [],
+      "selectable": true
+    },
+    {
       "code": "OTHER",
       "label": "その他",
       "color": "#A5A5A5",
       "aliases": [],
       "selectable": true
+    },
+    {
+      "code": "PLANT",
+      "label": "植物（旧記録）",
+      "color": "#739B72",
+      "aliases": [
+        "植物"
+      ],
+      "selectable": false
     },
     {
       "code": "LEGACY_REPTILE_AMPHIBIAN",

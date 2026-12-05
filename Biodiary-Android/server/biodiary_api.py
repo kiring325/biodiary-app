@@ -55,10 +55,13 @@ PREFECTURE_CAPITALS = dict([
 # <<< 自動生成: categories（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 # サーバーが受け付けるジャンル（内部名・表示名・昔の名前）
 OBSERVATION_CATEGORIES = frozenset({
-    "PLANT", "植物", "BIRD", "鳥類", "INSECT", "昆虫",
-    "MAMMAL", "哺乳類", "FISH", "魚類", "REPTILE", "爬虫類",
-    "AMPHIBIAN", "両生類", "FUNGI", "菌類", "OTHER", "その他",
-    "LEGACY_REPTILE_AMPHIBIAN", "爬虫類・両生類（旧記録）", "REPTILE_AMPHIBIAN", "爬虫類・両生類",
+    "WOOD", "木本", "HERB", "草本", "BIRD", "鳥類",
+    "INSECT", "昆虫", "MAMMAL", "哺乳類", "FISH", "魚類",
+    "REPTILE", "爬虫類", "AMPHIBIAN", "両生類", "FUNGI", "菌類",
+    "CRUSTACEAN", "甲殻類", "MOLLUSK", "軟体動物", "ECHINODERM", "棘皮動物",
+    "CNIDARIAN", "刺胞動物", "ANNELID", "環形動物", "ARACHNID", "クモ類",
+    "OTHER", "その他", "PLANT", "植物（旧記録）", "植物", "LEGACY_REPTILE_AMPHIBIAN",
+    "爬虫類・両生類（旧記録）", "REPTILE_AMPHIBIAN", "爬虫類・両生類",
 })
 # >>> 自動生成ここまで: categories
 
