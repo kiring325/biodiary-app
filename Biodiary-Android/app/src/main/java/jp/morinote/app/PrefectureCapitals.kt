@@ -3,6 +3,7 @@ package jp.morinote.app
 data class PrefectureCapital(val prefecture: String, val latitude: Double, val longitude: Double)
 
 object PrefectureCapitals {
+    // <<< 自動生成: prefectures（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
     val all = listOf(
         PrefectureCapital("北海道", 43.0618, 141.3545), PrefectureCapital("青森県", 40.8244, 140.7400),
         PrefectureCapital("岩手県", 39.7036, 141.1527), PrefectureCapital("宮城県", 38.2682, 140.8694),
@@ -29,6 +30,7 @@ object PrefectureCapitals {
         PrefectureCapital("宮崎県", 31.9111, 131.4239), PrefectureCapital("鹿児島県", 31.5602, 130.5581),
         PrefectureCapital("沖縄県", 26.2124, 127.6809),
     )
+    // >>> 自動生成ここまで: prefectures
 
     fun find(name: String): PrefectureCapital? = all.firstOrNull { it.prefecture == name }
 }

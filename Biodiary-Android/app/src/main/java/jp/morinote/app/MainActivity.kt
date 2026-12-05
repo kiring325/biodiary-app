@@ -119,10 +119,6 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 
-private val Spring = Color(0xFFB86E81)
-private val Summer = Color(0xFF42815E)
-private val Autumn = Color(0xFFB8803D)
-private val Winter = Color(0xFF5D87A2)
 private val Forest = Color(0xFF203620)
 private val Paper = Color(0xFF203620)
 private val PanelGreen = Color(0xFF3B663B)
@@ -192,6 +188,7 @@ private fun tagColor(hex: String): Color = runCatching {
     ))
 }.getOrDefault(Forest)
 
+// <<< 自動生成: colors（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 internal val LifeCategory.colorHex: String
     get() = when (this) {
         LifeCategory.PLANT -> "#739B72"
@@ -211,10 +208,10 @@ internal val LifeCategory.color: Color
 
 private val Season.color: Color
     get() = when (this) {
-        Season.SPRING -> Spring
-        Season.SUMMER -> Summer
-        Season.AUTUMN -> Autumn
-        Season.WINTER -> Winter
+        Season.SPRING -> Color(0xFFB86E81)
+        Season.SUMMER -> Color(0xFF42815E)
+        Season.AUTUMN -> Color(0xFFB8803D)
+        Season.WINTER -> Color(0xFF5D87A2)
     }
 
 private val TimeBand.color: Color
@@ -224,6 +221,7 @@ private val TimeBand.color: Color
         TimeBand.EVENING -> Color(0xFFAB5870)
         TimeBand.NIGHT -> Color(0xFF4C5B7B)
     }
+// >>> 自動生成ここまで: colors
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -1,0 +1,29 @@
+# GitHub に送るたびに、共通定義の反映し忘れと写真・共有 API のテストを確認する
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 共通定義（shared/definitions.mjs）が各アプリに反映されているか
+        run: node shared/sync.mjs --check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 写真・共有 API のテスト
+        working-directory: Biodiary-Android/server
+        run: |
+          pip install flask waitress pillow
+          python -m unittest discover -s tests
+      - name: JavaScript の構文チェック
+        run: |
+          node --check Biodiary-Web/app.js
+          node --check Biodiary-Cloudflare/src/index.js

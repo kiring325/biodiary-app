@@ -17,7 +17,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">森</span><div><strong>いきもの手帖</strong><small>コミュニティでシェアする自然アルバム</small></div></div>
-      <div class="header-actions"><button type="button" id="notification-bell" class="notification-bell" aria-label="通知を開く" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M12 2V1"/></svg><span id="notification-badge" class="notification-badge" hidden></span></button><button type="button" id="release-history-button" class="version" aria-label="ver0.1.3の更新履歴を開く" aria-haspopup="dialog">ver0.1.3</button></div>
+      <div class="header-actions"><button type="button" id="notification-bell" class="notification-bell" aria-label="通知を開く" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M12 2V1"/></svg><span id="notification-badge" class="notification-badge" hidden></span></button><button type="button" id="release-history-button" class="version" aria-label="更新履歴を開く" aria-haspopup="dialog">ver</button></div>
     </header>
 
     <main>
@@ -34,7 +34,7 @@
 
       <section id="book-view" class="view">
         <div class="section-heading"><div><p class="eyebrow">FIELD GUIDE</p><h1>図鑑</h1></div><button id="book-add" class="primary-button">＋ 記録する</button></div>
-        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"><select id="book-category" aria-label="ジャンル"><option value="">すべてのジャンル</option><option>植物</option><option>鳥類</option><option>昆虫</option><option>哺乳類</option><option>魚類</option><option>爬虫類</option><option>両生類</option><option>菌類</option><option>その他</option></select><select id="book-sort" aria-label="図鑑の並び順"><option value="newest">新しい順</option><option value="name">あいうえお順</option><option value="oldest">古い順</option></select></div>
+        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"><select id="book-category" aria-label="ジャンル"><option value="">すべてのジャンル</option></select><select id="book-sort" aria-label="図鑑の並び順"><option value="newest">新しい順</option><option value="name">あいうえお順</option><option value="oldest">古い順</option></select></div>
         <div id="book-share-filters" class="custom-filters"></div>
         <div id="book-grid" class="book-grid"></div>
       </section>
@@ -91,6 +91,7 @@
   <div id="modal-root"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="assets/leaflet.js"></script>
+  <script src="shared-definitions.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>

@@ -32,6 +32,7 @@ SESSION_DAYS = max(1, int(os.environ.get("BIODIARY_SESSION_DAYS", "30")))
 WEB_ORIGINS = {item.strip() for item in os.environ.get("BIODIARY_WEB_ORIGINS", "").split(",") if item.strip()}
 IDENTITY_SECRET = os.environ.get("BIODIARY_CLOUDFLARE_IDENTITY_SECRET", "")
 CLOUDFLARE_AUTH_ONLY = os.environ.get("BIODIARY_CLOUDFLARE_AUTH_ONLY", "0") == "1"
+# <<< 自動生成: prefectures（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 PREFECTURE_CAPITALS = dict([
     ("北海道", (43.0618, 141.3545)), ("青森県", (40.8244, 140.7400)), ("岩手県", (39.7036, 141.1527)),
     ("宮城県", (38.2682, 140.8694)), ("秋田県", (39.7186, 140.1024)), ("山形県", (38.2404, 140.3633)),
@@ -50,6 +51,16 @@ PREFECTURE_CAPITALS = dict([
     ("熊本県", (32.7898, 130.7417)), ("大分県", (33.2382, 131.6126)), ("宮崎県", (31.9111, 131.4239)),
     ("鹿児島県", (31.5602, 130.5581)), ("沖縄県", (26.2124, 127.6809)),
 ])
+# >>> 自動生成ここまで: prefectures
+# <<< 自動生成: categories（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
+# サーバーが受け付けるジャンル（内部名・表示名・昔の名前）
+OBSERVATION_CATEGORIES = frozenset({
+    "PLANT", "植物", "BIRD", "鳥類", "INSECT", "昆虫",
+    "MAMMAL", "哺乳類", "FISH", "魚類", "REPTILE", "爬虫類",
+    "AMPHIBIAN", "両生類", "FUNGI", "菌類", "OTHER", "その他",
+    "LEGACY_REPTILE_AMPHIBIAN", "爬虫類・両生類（旧記録）", "REPTILE_AMPHIBIAN", "爬虫類・両生類",
+})
+# >>> 自動生成ここまで: categories
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4 * MAX_UPLOAD_BYTES + 64 * 1024
@@ -443,13 +454,7 @@ def validate_observation(payload: dict[str, Any], forced_id: str | None = None) 
     name = text_field("name", 200)
     if not name or not name.strip():
         return None
-    categories = {
-        "PLANT", "BIRD", "INSECT", "MAMMAL", "FISH", "REPTILE", "AMPHIBIAN", "FUNGI", "OTHER",
-        "REPTILE_AMPHIBIAN", "LEGACY_REPTILE_AMPHIBIAN",
-        "植物", "鳥類", "昆虫", "哺乳類", "魚類", "爬虫類", "両生類", "菌類", "その他",
-        "爬虫類・両生類", "爬虫類・両生類（旧記録）",
-    }
-    if not isinstance(payload.get("category"), str) or payload["category"] not in categories:
+    if not isinstance(payload.get("category"), str) or payload["category"] not in OBSERVATION_CATEGORIES:
         return None
     result: dict[str, Any] = {
         "id": observation_id,

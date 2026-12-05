@@ -2,24 +2,16 @@
   'use strict';
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
-  const SEASONS = [{name:'春',color:'#ed8194',months:[2,3,4]},{name:'夏',color:'#e7d544',months:[5,6,7]},{name:'秋',color:'#e69b57',months:[8,9,10]},{name:'冬',color:'#91bdf0',months:[11,0,1]}];
-  const CATEGORIES = ['植物','鳥類','昆虫','哺乳類','魚類','爬虫類','両生類','菌類','その他'];
-  const CATEGORY_COLORS = ['#739B72','#7A94C2','#D99648','#BB7797','#4DB6AC','#A0B85A','#6FC2D0','#AC8ACB','#A5A5A5'];
-  const categoryColor = category => {const raw=category==='爬虫類・両生類（旧記録）'?'#BEB45E':CATEGORY_COLORS[CATEGORIES.indexOf(category)]||'#A5A5A5';return '#'+[1,3,5].map(i=>Math.floor(parseInt(raw.slice(i,i+2),16)*.85).toString(16).padStart(2,'0')).join('');};
-  const PREFECTURE_CAPITALS = [
-    ['北海道',43.0618,141.3545],['青森県',40.8244,140.7400],['岩手県',39.7036,141.1527],['宮城県',38.2682,140.8694],
-    ['秋田県',39.7186,140.1024],['山形県',38.2404,140.3633],['福島県',37.7503,140.4676],['茨城県',36.3418,140.4468],
-    ['栃木県',36.5658,139.8836],['群馬県',36.3911,139.0608],['埼玉県',35.8617,139.6455],['千葉県',35.6074,140.1065],
-    ['東京都',35.6895,139.6917],['神奈川県',35.4478,139.6425],['新潟県',37.9161,139.0364],['富山県',36.6953,137.2113],
-    ['石川県',36.5947,136.6256],['福井県',36.0652,136.2216],['山梨県',35.6642,138.5684],['長野県',36.6513,138.1810],
-    ['岐阜県',35.3912,136.7223],['静岡県',34.9769,138.3831],['愛知県',35.1802,136.9066],['三重県',34.7303,136.5086],
-    ['滋賀県',35.0045,135.8686],['京都府',35.0212,135.7556],['大阪府',34.6863,135.5200],['兵庫県',34.6913,135.1830],
-    ['奈良県',34.6851,135.8049],['和歌山県',34.2261,135.1675],['鳥取県',35.5039,134.2377],['島根県',35.4723,133.0505],
-    ['岡山県',34.6551,133.9195],['広島県',34.3853,132.4553],['山口県',34.1859,131.4714],['徳島県',34.0658,134.5593],
-    ['香川県',34.3401,134.0434],['愛媛県',33.8416,132.7657],['高知県',33.5597,133.5311],['福岡県',33.6064,130.4183],
-    ['佐賀県',33.2494,130.2988],['長崎県',32.7503,129.8779],['熊本県',32.7898,130.7417],['大分県',33.2382,131.6126],
-    ['宮崎県',31.9111,131.4239],['鹿児島県',31.5602,130.5581],['沖縄県',26.2124,127.6809],
-  ];
+  // ジャンル・季節・時間帯・都道府県・バージョンは shared-definitions.js（shared/definitions.mjs から自動生成）から読む
+  const SHARED = window.BIODIARY_SHARED;
+  const SEASONS = SHARED.seasons;
+  const CATEGORIES = SHARED.categories.filter(c=>c.selectable).map(c=>c.label);
+  const FALLBACK_CATEGORY = SHARED.categories.find(c=>c.code===SHARED.fallbackCategory)||SHARED.categories[0];
+  const CATEGORY_BY_NAME = new Map(SHARED.categories.flatMap(c=>[c.code,c.label,...c.aliases].map(name=>[name,c])));
+  // サーバーの内部名（PLANT など）や昔の名前を、画面に出す名前に直す
+  const categoryLabel = value => CATEGORY_BY_NAME.get(value)?.label||value||FALLBACK_CATEGORY.label;
+  const categoryColor = category => {const raw=(CATEGORY_BY_NAME.get(category)||FALLBACK_CATEGORY).color;return '#'+[1,3,5].map(i=>Math.floor(parseInt(raw.slice(i,i+2),16)*.85).toString(16).padStart(2,'0')).join('');};
+  const PREFECTURE_CAPITALS = SHARED.prefectureCapitals;
   function coordinatePoint(lat,lng){
     if(![lat,lng].every(value=>(typeof value==='number'||typeof value==='string')&&String(value).trim()!==''))return null;
     lat=Number(lat);lng=Number(lng);
@@ -35,7 +27,7 @@
   let db, observations=[], groups=DEFAULT_GROUPS.map(g=>structuredClone(g)), profile=null, communityMembers=[];
   let communitySession=(()=>{try{const saved=JSON.parse(sessionStorage.getItem('biodiary-session')||'null');return isLegacyPiUrl(saved?.baseUrl)?null:saved;}catch{return null}})();
   let activeSeasons=new Set(), activeTags={}, activeBuiltinTags={}, activeShareOwners=new Set(), activeMap='japan', mapTabs=[{id:'japan',name:'日本地図'}], currentView='map-view', mainMap, pinLayer, currentObservation=null, toastTimer, pendingPlace=null, editDraft=null;
-  const timeBandFor = value => {const h=new Date(value).getHours();return h>=5&&h<=10?'朝':h>=11&&h<=15?'昼':h>=16&&h<=18?'夕方':'夜';};
+  const timeBandFor = value => {const h=new Date(value).getHours();const bands=SHARED.timeBands;return (bands.find(t=>t.from!==null&&h>=t.from&&h<=t.to)||bands[bands.length-1]).label;};
   const seasonFor = value => { const m=new Date(value).getMonth(); return SEASONS.find(s=>s.months.includes(m))||SEASONS[0]; };
   const localDateTime = value => {const d=new Date(value);return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日 ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;};
   const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -47,7 +39,7 @@
   const dbSet=(id,value)=>new Promise((resolve,reject)=>{const r=store('settings','readwrite').put({id,value});r.onsuccess=resolve;r.onerror=()=>reject(r.error);});
   const dbPutObservation=value=>new Promise((resolve,reject)=>{const {_url,...record}=value;const r=store('observations','readwrite').put(record);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});
   const dbDeleteObservation=id=>new Promise((resolve,reject)=>{const r=store('observations','readwrite').delete(id);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});
-  const seasonList = ['春','夏','秋','冬'];
+  const seasonList = SEASONS.map(s=>s.name);
   let releaseHistoryRequest=null;
   async function showReleaseHistory(){
     const button=$('#release-history-button');if(button.disabled)return;button.disabled=true;
@@ -67,6 +59,8 @@
     setInterval(()=>{if(!document.hidden&&!$('#notification-panel'))refreshNotifications();},60000);
     document.addEventListener('click',event=>{const button=event.target.closest('[data-profile]');if(!button||button.disabled)return;event.preventDefault();event.stopPropagation();showMemberProfile(button.dataset.profile,button.closest('.modal')?.dataset.observationId||null);},true);
     $('#release-history-button').onclick=showReleaseHistory;
+    $('#release-history-button').textContent='ver'+SHARED.version;$('#release-history-button').setAttribute('aria-label',`ver${SHARED.version}の更新履歴を開く`);
+    $('#book-category').insertAdjacentHTML('beforeend',CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join(''));
     $('#season-filters').innerHTML=seasonList.map(s=>`<button class="filter-chip" data-season="${s}">${s}</button>`).join('');
     $$('.nav-item').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));
     $('#bulk-share').onclick=openBulkShare;$('#add-observation').onclick=()=>openEditor();$('#book-add').onclick=()=>openEditor();$('#map-new-tag-group').onclick=()=>editGroup();
@@ -205,7 +199,7 @@
     const button=$('#server-sync');if(button.disabled)return;button.disabled=true;
     const accountId=communitySession.accountId,key='sync-cursor-'+accountId,since=Number(await dbGet(key).catch(()=>0))||0;
     let offset=0,serverTime=0,visibleIds=null,changed=0,photosDownloaded=0;
-    const failures=[],categoryMap={PLANT:'植物',BIRD:'鳥類',INSECT:'昆虫',MAMMAL:'哺乳類',FISH:'魚類',REPTILE:'爬虫類',AMPHIBIAN:'両生類',FUNGI:'菌類',OTHER:'その他'};
+    const failures=[];
     $('#sync-status').textContent='新しい共有記録を確認しています…';
     try{
       await refreshCommunityMembers().catch(()=>{});
@@ -231,7 +225,7 @@
           }
           const tags=[];for(const[groupId,names]of Object.entries(remote.tagValues||{}))for(const name of names||[])tags.push({groupId,name});
           const keepExact=!!(remote.locationPrivate&&prior?.locationPrivate&&remote.owner?.accountId===accountId);
-          const item={...(prior||{}),id:remote.id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',place:keepExact?prior.place:remote.place||'',comment:remote.comment||'',category:categoryMap[remote.category]||remote.category||'その他',species:remote.species||'',scientificName:remote.speciesScientificName||'',genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:!!remote.shared,owner:remote.owner,localAccountId:remote.owner?.accountId||accountId,remoteUpdatedAt:photoFailed?0:revision};
+          const item={...(prior||{}),id:remote.id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',place:keepExact?prior.place:remote.place||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:!!remote.shared,owner:remote.owner,localAccountId:remote.owner?.accountId||accountId,remoteUpdatedAt:photoFailed?0:revision};
           delete item._url;await dbPutObservation(item);
           const ix=observations.findIndex(o=>o.id===item.id);if(ix<0)observations.push(item);else observations[ix]=item;
           changed++;
@@ -305,7 +299,7 @@
     {id:'year',name:'撮影年',values:[...new Set(observations.map(o=>String(new Date(o.date).getFullYear())))].sort((a,b)=>Number(b)-Number(a)).map(v=>[v,`${v}年`,'#6D9FBF'])},
     {id:'category',name:'ジャンル',values:CATEGORIES.map(v=>[v,v,categoryColor(v)])},
     {id:'month',name:'月',values:Array.from({length:12},(_,i)=>[String(i+1),`${i+1}月`,'#81947E'])},
-    {id:'time',name:'時間帯',values:[['朝','朝','#B88C37'],['昼','昼','#C46E3A'],['夕方','夕方','#AB5870'],['夜','夜','#4C5B7B']]},
+    {id:'time',name:'時間帯',values:SHARED.timeBands.map(t=>[t.label,t.label,t.color])},
     {id:'likes',name:'いいね',values:[['mine','自分がいいねした投稿','#D9D917']]},
   ];$('#builtin-filters').innerHTML=definitions.map(g=>`<div class="custom-filter-row"><span>${g.name}</span><div class="chip-row">${g.values.map(([key,label,color])=>`<button class="filter-chip ${activeBuiltinTags[g.id]?.includes(key)?'active':''}" style="--tag-color:${color}" data-built-group="${g.id}" data-built-tag="${esc(key)}">${label}</button>`).join('')}</div></div>`).join('');}
   function renderCustomFilters(){$('#custom-filters').innerHTML=groups.map(g=>`<div class="custom-filter-row editable-filter-row"><span>${esc(g.name)}</span><div class="chip-row">${g.tags.map(t=>`<button class="filter-chip ${activeTags[g.id]?.includes(t.name)?'active':''}" style="--tag-color:${safeColor(t.colorHex)}" data-filter-group="${esc(g.id)}" data-filter-tag="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div><div class="group-filter-actions"><button type="button" class="quiet-button" data-edit-group="${esc(g.id)}" aria-label="${esc(g.name)}のタグを追加・編集">＋ タグ／編集</button><button type="button" class="quiet-button" data-delete-group="${esc(g.id)}" aria-label="${esc(g.name)}を削除">削除</button></div></div>`).join('');}
@@ -722,9 +716,8 @@
     if(!root.isConnected||communitySession?.token!==token)return;
     const tags=[];for(const[groupId,names]of Object.entries(remote.tagValues||{}))for(const name of names||[])tags.push({groupId,name});
     for(const group of remote.tagGroups||[])if(!groups.some(g=>g.id===group.id))groups.push({...group,sharedOwner:remote.owner?.accountId||''});
-    const categoryMap={PLANT:'植物',BIRD:'鳥類',INSECT:'昆虫',MAMMAL:'哺乳類',FISH:'魚類',REPTILE:'爬虫類',AMPHIBIAN:'両生類',FUNGI:'菌類',OTHER:'その他'};
     const keepExact=remote.locationPrivate&&prior?.locationPrivate&&remote.owner?.accountId===communitySession.accountId;
-    const item={...(prior||{}),id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,place:keepExact?prior.place:remote.place||'',locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',comment:remote.comment||'',category:categoryMap[remote.category]||remote.category||'その他',species:remote.species||'',scientificName:remote.speciesScientificName||'',genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:true,owner:remote.owner,localAccountId:remote.owner?.accountId};
+    const item={...(prior||{}),id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,place:keepExact?prior.place:remote.place||'',locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:true,owner:remote.owner,localAccountId:remote.owner?.accountId};
     await dbPutObservation(item);await dbSet('groups',groups);const index=observations.findIndex(o=>o.id===id);if(index<0)observations.push(item);else observations[index]=item;
     if(beforeOpen)await beforeOpen();
     if(!root.isConnected||communitySession?.token!==token)return;
@@ -741,7 +734,7 @@
     $('#profile-close').onclick=$('#modal-close').onclick=()=>returnObservationId?showObservation(returnObservationId):closeModal();
     function render(){
       if(!valid())return;const m=state.member;
-      root.innerHTML=`<div class="profile-summary"><button type="button" class="member-avatar profile-card-avatar" data-profile="${esc(accountId)}" aria-label="プロフィール">${m.avatarDataUrl?`<img src="${esc(m.avatarDataUrl)}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1))}</button><h3>${esc(m.displayName||m.loginName||'読み込み中…')}</h3><p>アカウントID：${esc(accountId)}<br>登録日時：${m.registeredAt?esc(localDateTime(m.registeredAt)):'取得中'}</p><p class="profile-message">${esc(m.message||'ひとことはまだありません')}</p><strong>投稿件数（共有）：${state.total??'取得中'}</strong></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}<button type="button" class="secondary-button wide" data-refresh-profile ${state.busy?'disabled':''}>投稿一覧を更新</button><div class="profile-posts">${state.posts.map(post=>`<button type="button" class="profile-post" data-profile-post="${esc(post.id)}" ${state.busy?'disabled':''}><span class="profile-post-photo" style="--genre-color:${categoryColor(({PLANT:'植物',BIRD:'鳥類',INSECT:'昆虫',MAMMAL:'哺乳類',FISH:'魚類',REPTILE:'爬虫類',AMPHIBIAN:'両生類',FUNGI:'菌類',OTHER:'その他'})[post.category]||post.category)}"><img alt="" data-profile-photo="${esc(post.id)}"></span><span><strong>${esc(post.name)}</strong></span></button>`).join('')||`<p>${state.busy?'読み込み中…':'共有された投稿はありません。'}</p>`}</div>${state.hasMore?`<button type="button" class="secondary-button wide" data-more-profile ${state.busy?'disabled':''}>さらに読み込む</button>`:''}`;
+      root.innerHTML=`<div class="profile-summary"><button type="button" class="member-avatar profile-card-avatar" data-profile="${esc(accountId)}" aria-label="プロフィール">${m.avatarDataUrl?`<img src="${esc(m.avatarDataUrl)}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1))}</button><h3>${esc(m.displayName||m.loginName||'読み込み中…')}</h3><p>アカウントID：${esc(accountId)}<br>登録日時：${m.registeredAt?esc(localDateTime(m.registeredAt)):'取得中'}</p><p class="profile-message">${esc(m.message||'ひとことはまだありません')}</p><strong>投稿件数（共有）：${state.total??'取得中'}</strong></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}<button type="button" class="secondary-button wide" data-refresh-profile ${state.busy?'disabled':''}>投稿一覧を更新</button><div class="profile-posts">${state.posts.map(post=>`<button type="button" class="profile-post" data-profile-post="${esc(post.id)}" ${state.busy?'disabled':''}><span class="profile-post-photo" style="--genre-color:${categoryColor(post.category)}"><img alt="" data-profile-photo="${esc(post.id)}"></span><span><strong>${esc(post.name)}</strong></span></button>`).join('')||`<p>${state.busy?'読み込み中…':'共有された投稿はありません。'}</p>`}</div>${state.hasMore?`<button type="button" class="secondary-button wide" data-more-profile ${state.busy?'disabled':''}>さらに読み込む</button>`:''}`;
       for(const post of state.posts){const img=$(`[data-profile-photo="${post.id}"]`,root);if(!img)continue;const cached=observations.find(o=>o.id===post.id);if(cached?.photo){img.src=photoUrl(cached);continue;}piFetch(post.photoUrl).then(async response=>{if(!response.ok)return;const blob=await response.blob();if(!valid()||!img.isConnected||!blob.type.startsWith('image/'))return;const url=URL.createObjectURL(blob);urls.push(url);img.src=url;}).catch(()=>{});}
     }
     async function load(offset=0){

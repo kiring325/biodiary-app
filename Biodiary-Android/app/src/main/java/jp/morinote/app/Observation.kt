@@ -2,6 +2,7 @@ package jp.morinote.app
 
 import java.util.Calendar
 
+// <<< 自動生成: season（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 enum class Season(val label: String, val range: String) {
     SPRING("春", "3–5月"), SUMMER("夏", "6–8月"), AUTUMN("秋", "9–11月"), WINTER("冬", "12–2月");
 
@@ -17,7 +18,9 @@ enum class Season(val label: String, val range: String) {
         }
     }
 }
+// >>> 自動生成ここまで: season
 
+// <<< 自動生成: category（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 enum class LifeCategory(val label: String) {
     PLANT("植物"), BIRD("鳥類"), INSECT("昆虫"), MAMMAL("哺乳類"), FISH("魚類"),
     REPTILE("爬虫類"), AMPHIBIAN("両生類"), FUNGI("菌類"), OTHER("その他"),
@@ -29,11 +32,14 @@ enum class LifeCategory(val label: String) {
 
         fun fromStorage(value: String): LifeCategory = when (value) {
             "REPTILE_AMPHIBIAN" -> LEGACY_REPTILE_AMPHIBIAN
+            "爬虫類・両生類" -> LEGACY_REPTILE_AMPHIBIAN
             else -> entries.firstOrNull { it.name == value || it.label == value } ?: OTHER
         }
     }
 }
+// >>> 自動生成ここまで: category
 
+// <<< 自動生成: time-band（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 enum class TimeBand(val label: String) {
     MORNING("朝"), DAY("昼"), EVENING("夕方"), NIGHT("夜");
 
@@ -49,6 +55,7 @@ enum class TimeBand(val label: String) {
         }
     }
 }
+// >>> 自動生成ここまで: time-band
 
 data class Observation(
     val id: String,
