@@ -1,4 +1,4 @@
-const CACHE='biodiary-shell-v44';
+const CACHE='biodiary-shell-v45';
 const SHELL=['./','./index.html','./styles.css','./app.js','./shared-definitions.js','./release-history.json','./manifest.webmanifest','./assets/leaflet.js','./assets/leaflet.css'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
