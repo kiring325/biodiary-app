@@ -21,7 +21,8 @@ export default {
   //   selectable  … false にすると、新しく選べなくなる（昔の記録の表示用）
   // 新しいジャンルを足したときは、Raspberry Pi を先に更新すること（古い Pi は知らないジャンルを受け付けない）
   categories: [
-    { code: 'PLANT', label: '植物', color: '#739B72' },
+    { code: 'WOOD', label: '木本', color: '#4D3805' },
+    { code: 'HERB', label: '草本', color: '#8FB38F' },
     { code: 'BIRD', label: '鳥類', color: '#7A94C2' },
     { code: 'INSECT', label: '昆虫', color: '#D99648' },
     { code: 'MAMMAL', label: '哺乳類', color: '#BB7797' },
@@ -29,7 +30,16 @@ export default {
     { code: 'REPTILE', label: '爬虫類', color: '#A0B85A' },
     { code: 'AMPHIBIAN', label: '両生類', color: '#6FC2D0' },
     { code: 'FUNGI', label: '菌類', color: '#AC8ACB' },
+    { code: 'CRUSTACEAN', label: '甲殻類', color: '#D07A6A' },
+    { code: 'MOLLUSK', label: '軟体動物', color: '#9B8FB3' },
+    { code: 'ECHINODERM', label: '棘皮動物', color: '#667180' },
+    { code: 'CNIDARIAN', label: '刺胞動物', color: '#141933' },
+    { code: 'ANNELID', label: '環形動物', color: '#33141E' },
+    { code: 'ARACHNID', label: 'クモ類', color: '#804A33' },
     { code: 'OTHER', label: 'その他', color: '#A5A5A5' },
+    // ver0.1.4 で「木本」「草本」に分けたので、それまでの「植物」の記録は旧記録として表示する
+    { code: 'PLANT', label: '植物（旧記録）', color: '#739B72',
+      aliases: ['植物'], selectable: false },
     { code: 'LEGACY_REPTILE_AMPHIBIAN', label: '爬虫類・両生類（旧記録）', color: '#BEB45E',
       aliases: ['REPTILE_AMPHIBIAN', '爬虫類・両生類'], selectable: false },
   ],
@@ -75,6 +85,8 @@ export default {
     version: '0.1.4',
     date: '2026-12-05',
     changes: [
+      "ジャンル「植物」を「木本」と「草本」に分けました。これまで「植物」で登録した記録は「植物（旧記録）」として表示されます。編集画面で「木本」か「草本」を選び直せます。",
+      "ジャンルに「甲殻類」「軟体動物」「棘皮動物」「刺胞動物」「環形動物」「クモ類」を追加しました。",
       "ブラウザ版に見学用リンクを追加しました。URL の末尾に ?guest を付けて開くと、見学用アカウントで自動的にログインし、コミュニティの記録を見られます。",
       "見学用アカウントに対応しました。地図・図鑑・投稿の詳細・コメント・メンバー一覧を見られます。投稿・コメント・いいね・プロフィールの変更はできず、操作すると案内を表示します。",
       "ブラウザ版の季節（春・夏・秋・冬）の色を、Android版と同じ色にそろえました。",

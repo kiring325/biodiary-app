@@ -22,15 +22,19 @@ enum class Season(val label: String, val range: String) {
 
 // <<< 自動生成: category（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 enum class LifeCategory(val label: String) {
-    PLANT("植物"), BIRD("鳥類"), INSECT("昆虫"), MAMMAL("哺乳類"), FISH("魚類"),
-    REPTILE("爬虫類"), AMPHIBIAN("両生類"), FUNGI("菌類"), OTHER("その他"),
+    WOOD("木本"), HERB("草本"), BIRD("鳥類"), INSECT("昆虫"), MAMMAL("哺乳類"),
+    FISH("魚類"), REPTILE("爬虫類"), AMPHIBIAN("両生類"), FUNGI("菌類"), CRUSTACEAN("甲殻類"),
+    MOLLUSK("軟体動物"), ECHINODERM("棘皮動物"), CNIDARIAN("刺胞動物"), ANNELID("環形動物"), ARACHNID("クモ類"),
+    OTHER("その他"),
+    PLANT("植物（旧記録）"),
     LEGACY_REPTILE_AMPHIBIAN("爬虫類・両生類（旧記録）");
 
     companion object {
         val selectableEntries: List<LifeCategory>
-            get() = entries.filterNot { it == LEGACY_REPTILE_AMPHIBIAN }
+            get() = entries.filterNot { it in setOf(PLANT, LEGACY_REPTILE_AMPHIBIAN) }
 
         fun fromStorage(value: String): LifeCategory = when (value) {
+            "植物" -> PLANT
             "REPTILE_AMPHIBIAN" -> LEGACY_REPTILE_AMPHIBIAN
             "爬虫類・両生類" -> LEGACY_REPTILE_AMPHIBIAN
             else -> entries.firstOrNull { it.name == value || it.label == value } ?: OTHER

@@ -3,9 +3,16 @@ window.BIODIARY_SHARED = {
   "version": "0.1.4",
   "categories": [
     {
-      "code": "PLANT",
-      "label": "植物",
-      "color": "#739B72",
+      "code": "WOOD",
+      "label": "木本",
+      "color": "#4D3805",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "HERB",
+      "label": "草本",
+      "color": "#8FB38F",
       "aliases": [],
       "selectable": true
     },
@@ -59,11 +66,62 @@ window.BIODIARY_SHARED = {
       "selectable": true
     },
     {
+      "code": "CRUSTACEAN",
+      "label": "甲殻類",
+      "color": "#D07A6A",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "MOLLUSK",
+      "label": "軟体動物",
+      "color": "#9B8FB3",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ECHINODERM",
+      "label": "棘皮動物",
+      "color": "#667180",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "CNIDARIAN",
+      "label": "刺胞動物",
+      "color": "#141933",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ANNELID",
+      "label": "環形動物",
+      "color": "#33141E",
+      "aliases": [],
+      "selectable": true
+    },
+    {
+      "code": "ARACHNID",
+      "label": "クモ類",
+      "color": "#804A33",
+      "aliases": [],
+      "selectable": true
+    },
+    {
       "code": "OTHER",
       "label": "その他",
       "color": "#A5A5A5",
       "aliases": [],
       "selectable": true
+    },
+    {
+      "code": "PLANT",
+      "label": "植物（旧記録）",
+      "color": "#739B72",
+      "aliases": [
+        "植物"
+      ],
+      "selectable": false
     },
     {
       "code": "LEGACY_REPTILE_AMPHIBIAN",

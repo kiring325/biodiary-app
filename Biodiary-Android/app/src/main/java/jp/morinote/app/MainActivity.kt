@@ -191,7 +191,8 @@ private fun tagColor(hex: String): Color = runCatching {
 // <<< 自動生成: colors（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 internal val LifeCategory.colorHex: String
     get() = when (this) {
-        LifeCategory.PLANT -> "#739B72"
+        LifeCategory.WOOD -> "#4D3805"
+        LifeCategory.HERB -> "#8FB38F"
         LifeCategory.BIRD -> "#7A94C2"
         LifeCategory.INSECT -> "#D99648"
         LifeCategory.MAMMAL -> "#BB7797"
@@ -199,7 +200,14 @@ internal val LifeCategory.colorHex: String
         LifeCategory.REPTILE -> "#A0B85A"
         LifeCategory.AMPHIBIAN -> "#6FC2D0"
         LifeCategory.FUNGI -> "#AC8ACB"
+        LifeCategory.CRUSTACEAN -> "#D07A6A"
+        LifeCategory.MOLLUSK -> "#9B8FB3"
+        LifeCategory.ECHINODERM -> "#667180"
+        LifeCategory.CNIDARIAN -> "#141933"
+        LifeCategory.ANNELID -> "#33141E"
+        LifeCategory.ARACHNID -> "#804A33"
         LifeCategory.OTHER -> "#A5A5A5"
+        LifeCategory.PLANT -> "#739B72"
         LifeCategory.LEGACY_REPTILE_AMPHIBIAN -> "#BEB45E"
     }
 
