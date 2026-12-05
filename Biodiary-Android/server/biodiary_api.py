@@ -477,6 +477,11 @@ def validate_observation(payload: dict[str, Any], forced_id: str | None = None) 
         result["latitude"] = latitude
         result["longitude"] = longitude
     result["locationPrivate"] = location_private
+    # 亜種のチェック（古いアプリは送ってこないので、ないときは「亜種ではない」）
+    is_subspecies = payload.get("isSubspecies", False)
+    if not isinstance(is_subspecies, bool):
+        return None
+    result["isSubspecies"] = is_subspecies
     result["prefecture"] = prefecture if location_private else ""
     limits = {
         "place": 300,

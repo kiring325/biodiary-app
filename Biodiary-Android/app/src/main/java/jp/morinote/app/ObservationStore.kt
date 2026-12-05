@@ -54,6 +54,7 @@ object ObservationStore {
                     category = LifeCategory.fromStorage(item.optString("category", LifeCategory.OTHER.name)),
                     species = item.optString("species"),
                     speciesScientificName = item.optString("speciesScientificName"),
+                    isSubspecies = item.optBoolean("isSubspecies", false),
                     genus = item.optString("genus"),
                     family = item.optString("family"),
                     order = item.optString("order"),
@@ -172,6 +173,7 @@ object ObservationStore {
                 put("category", item.category.name)
                 put("species", item.species)
                 put("speciesScientificName", item.speciesScientificName)
+                put("isSubspecies", item.isSubspecies)
                 put("genus", item.genus)
                 put("family", item.family)
                 put("order", item.order)

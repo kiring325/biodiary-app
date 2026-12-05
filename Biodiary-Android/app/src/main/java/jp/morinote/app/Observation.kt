@@ -73,6 +73,8 @@ data class Observation(
     val category: LifeCategory = LifeCategory.OTHER,
     val species: String = "",
     val speciesScientificName: String = "",
+    // 亜種なら true（「亜種」のチェック）
+    val isSubspecies: Boolean = false,
     val genus: String = "",
     val family: String = "",
     val order: String = "",
