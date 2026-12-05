@@ -89,3 +89,26 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .custom-filter-row{gap:10px}
 .custom-filter-row>span{flex:0 0 4.6em;width:4.6em;font-size:13px;font-weight:700;line-height:1.3;white-space:normal;overflow-wrap:anywhere;color:#f1f5ea}
 @media(max-width:700px){#map-view .section-heading>.button-row{flex:1 1 100%;max-width:none}#map-view .section-heading>.button-row button{min-height:40px}}
+/* 地図の絞り込み：最初は季節とジャンルだけ。行の間隔はすべて同じにする */
+.map-tools{margin:2px 0 5px}
+#map-view .custom-filters{margin:0 0 5px}
+#map-view .custom-filters:empty{display:none}
+#map-view:not(.filters-expanded) .filter-extra{display:none}
+.filter-toggle{display:inline-flex;align-items:center;min-height:34px;margin:4px 0 14px;padding:0 14px;border:1px dashed #ffffff55;border-radius:999px;background:transparent;color:#e5eadb;font-size:12px;font-weight:650;cursor:pointer}
+.filter-toggle:hover{background:#ffffff12}
+.filter-toggle.has-active{border-style:solid;border-color:var(--gold);color:var(--gold)}
+.filter-toggle:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
+/* 横にスクロールできる列：続きがある側をぼかす */
+.chip-row.fade-right{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+.chip-row.fade-left{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+.chip-row.fade-left.fade-right{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+/* 下のメニュー：アイコンを同じ大きさにし、文字を1行に収める */
+.nav-item{flex:0 1 96px;min-width:0;gap:3px;white-space:nowrap}
+.nav-item span{display:grid;place-items:center;width:26px;height:26px;font-size:0}
+.nav-item svg{width:24px;height:24px}
+.nav-item.selected svg{stroke-width:2.2}
+@media(max-width:360px){.bottom-nav{padding-left:6px;padding-right:6px}.nav-item{font-size:9.5px;letter-spacing:-.02em}}
+/* 地図の読み込みエラー：狭い画面では折り返して全文を出す */
+.map-loading{white-space:normal;width:max-content;max-width:calc(100% - 24px);text-align:center;line-height:1.45;border-radius:14px}
+/* バックアップのボタンを同じ幅にする */
+.backup-card .button-row button{flex:1 1 0;min-width:0}
