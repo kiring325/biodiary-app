@@ -27,7 +27,7 @@ class SpeciesRelationTest(unittest.TestCase):
         return self.api.validate_observation(payload)
 
     def test_each_relation(self):
-        for code in ("SUBSPECIES", "RELATED"):
+        for code in ("SUBSPECIES", "RELATED", "HYBRID", "SIMILAR"):
             self.assertEqual(self.validate(speciesRelation=code)["speciesRelation"], code)
 
     def test_none_and_old_apps(self):

@@ -143,6 +143,14 @@ window.BIODIARY_SHARED = {
     {
       "code": "RELATED",
       "label": "近縁種"
+    },
+    {
+      "code": "HYBRID",
+      "label": "交雑種"
+    },
+    {
+      "code": "SIMILAR",
+      "label": "近似種"
     }
   ],
   "seasons": [

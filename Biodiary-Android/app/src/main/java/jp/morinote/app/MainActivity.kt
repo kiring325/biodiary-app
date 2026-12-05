@@ -1960,10 +1960,9 @@ private fun ObservationEditor(
                 TextField(value = species, onValueChange = { species = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種（和名）") }, singleLine = true)
                 TextField(value = speciesScientificName, onValueChange = { speciesScientificName = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種の学名") }, singleLine = true)
                 Text("種との関係", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(top = 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = speciesRelation == null, onClick = { speciesRelation = null }, label = { Text("なし") })
-                    SpeciesRelation.entries.forEach { relation ->
-                        FilterChip(selected = speciesRelation == relation, onClick = { speciesRelation = relation }, label = { Text(relation.label) })
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf<SpeciesRelation?>(null) + SpeciesRelation.entries) { relation ->
+                        FilterChip(selected = speciesRelation == relation, onClick = { speciesRelation = relation }, label = { Text(relation?.label ?: "なし") })
                     }
                 }
                 TextField(value = genus, onValueChange = { genus = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("属") }, singleLine = true)

@@ -66,7 +66,7 @@ OBSERVATION_CATEGORIES = frozenset({
 # >>> 自動生成ここまで: categories
 # <<< 自動生成: species-relation（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 # 種との関係（空文字は「なし」）
-SPECIES_RELATIONS = frozenset({"SUBSPECIES", "RELATED"})
+SPECIES_RELATIONS = frozenset({"SUBSPECIES", "RELATED", "HYBRID", "SIMILAR"})
 # >>> 自動生成ここまで: species-relation
 
 app = Flask(__name__)

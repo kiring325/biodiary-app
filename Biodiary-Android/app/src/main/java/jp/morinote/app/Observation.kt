@@ -63,7 +63,7 @@ enum class TimeBand(val label: String) {
 
 // <<< 自動生成: species-relation（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
 enum class SpeciesRelation(val label: String) {
-    SUBSPECIES("亜種"), RELATED("近縁種");
+    SUBSPECIES("亜種"), RELATED("近縁種"), HYBRID("交雑種"), SIMILAR("近似種");
 
     companion object {
         // 空や知らない値は「なし」（null）
