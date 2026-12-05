@@ -711,7 +711,7 @@ private fun NatureAlbumApp() {
                                 val itemTimeBand = TimeBand.fromDate(item.dateMillis)
                                 Text("${item.category.label} · ${itemTimeBand.label}の観察", style = MaterialTheme.typography.bodySmall, color = CardText)
                                 val taxonomySummary = listOf(
-                                    "種 ${item.species}${if (item.isSubspecies) "（亜種）" else ""}", "属 ${item.genus}", "科 ${item.family}", "目 ${item.order}",
+                                    "種 ${item.species}${item.speciesRelation?.let { "（${it.label}）" }.orEmpty()}", "属 ${item.genus}", "科 ${item.family}", "目 ${item.order}",
                                 ).filterNot { it.endsWith(" ") }.joinToString(" · ")
                                 if (taxonomySummary.isNotBlank()) Text(taxonomySummary, style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 2)
                                 if (item.speciesScientificName.isNotBlank()) Text("種の学名 ${item.speciesScientificName}", style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 1)
@@ -1321,8 +1321,8 @@ private fun ObservationDetailDialog(
                         mapPoint.latitude in -90.0..90.0 && mapPoint.longitude in -180.0..180.0,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) { Text("地図で見る") }
-                if (observation.species.isNotBlank()) Text("種：${observation.species}${if (observation.isSubspecies) "（亜種）" else ""}")
-                else if (observation.isSubspecies) Text("亜種")
+                if (observation.species.isNotBlank()) Text("種：${observation.species}${observation.speciesRelation?.let { "（${it.label}）" }.orEmpty()}")
+                else observation.speciesRelation?.let { Text("種との関係：${it.label}") }
                 if (observation.speciesScientificName.isNotBlank()) Text("学名：${observation.speciesScientificName}")
                 if (observation.genus.isNotBlank()) Text("属：${observation.genus}")
                 if (observation.family.isNotBlank()) Text("科：${observation.family}")
@@ -1806,7 +1806,7 @@ private fun ObservationEditor(
     var comment by remember(photoUri, original?.id) { mutableStateOf(original?.comment.orEmpty()) }
     var species by remember(photoUri, original?.id) { mutableStateOf(original?.species.orEmpty()) }
     var speciesScientificName by remember(photoUri, original?.id) { mutableStateOf(original?.speciesScientificName.orEmpty()) }
-    var isSubspecies by remember(photoUri, original?.id) { mutableStateOf(original?.isSubspecies ?: false) }
+    var speciesRelation by remember(photoUri, original?.id) { mutableStateOf(original?.speciesRelation) }
     var genus by remember(photoUri, original?.id) { mutableStateOf(original?.genus.orEmpty()) }
     var family by remember(photoUri, original?.id) { mutableStateOf(original?.family.orEmpty()) }
     var order by remember(photoUri, original?.id) { mutableStateOf(original?.order.orEmpty()) }
@@ -1959,9 +1959,12 @@ private fun ObservationEditor(
                 Text("GBIFの分類データをオンライン検索します。候補を選んだ後も各欄は編集できます。", style = MaterialTheme.typography.labelSmall, color = MutedWhite)
                 TextField(value = species, onValueChange = { species = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種（和名）") }, singleLine = true)
                 TextField(value = speciesScientificName, onValueChange = { speciesScientificName = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種の学名") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    Checkbox(checked = isSubspecies, onCheckedChange = { isSubspecies = it })
-                    Text("亜種")
+                Text("種との関係", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(top = 6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = speciesRelation == null, onClick = { speciesRelation = null }, label = { Text("なし") })
+                    SpeciesRelation.entries.forEach { relation ->
+                        FilterChip(selected = speciesRelation == relation, onClick = { speciesRelation = relation }, label = { Text(relation.label) })
+                    }
                 }
                 TextField(value = genus, onValueChange = { genus = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("属") }, singleLine = true)
                 TextField(value = family, onValueChange = { family = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("科") }, singleLine = true)
@@ -2137,7 +2140,7 @@ private fun ObservationEditor(
                             category = requireNotNull(category),
                             species = species.trim(),
                             speciesScientificName = speciesScientificName.trim(),
-                            isSubspecies = isSubspecies,
+                            speciesRelation = speciesRelation,
                             genus = genus.trim(),
                             family = family.trim(),
                             order = order.trim(),

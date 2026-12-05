@@ -135,6 +135,16 @@ window.BIODIARY_SHARED = {
     }
   ],
   "fallbackCategory": "OTHER",
+  "speciesRelations": [
+    {
+      "code": "SUBSPECIES",
+      "label": "亜種"
+    },
+    {
+      "code": "RELATED",
+      "label": "近縁種"
+    }
+  ],
   "seasons": [
     {
       "code": "SPRING",

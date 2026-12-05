@@ -213,7 +213,7 @@ object BiodiaryApi {
             dateMillis = item.optLong("dateMillis"), latitude = item.optDouble("latitude"), longitude = item.optDouble("longitude"),
             place = item.optString("place"), comment = item.optString("comment"), category = LifeCategory.fromStorage(item.optString("category")),
             species = item.optString("species"), speciesScientificName = item.optString("speciesScientificName"),
-            isSubspecies = item.optBoolean("isSubspecies", false),
+            speciesRelation = SpeciesRelation.fromStorage(item.optString("speciesRelation")),
             genus = item.optString("genus"), family = item.optString("family"), order = item.optString("order"), tagValues = tagValues,
             isShared = true, ownerAccountId = item.optJSONObject("owner")?.optString("accountId").orEmpty(),
             ownerLoginName = item.optJSONObject("owner")?.optString("loginName").orEmpty(),
@@ -428,7 +428,7 @@ object BiodiaryApi {
                 postedAt = item.optLong("createdAt"), likeCount = item.optInt("likeCount"), likedByMe = item.optBoolean("likedByMe"),
                 place = item.optString("place"), comment = item.optString("comment"),
                 category = LifeCategory.fromStorage(item.optString("category")), species = item.optString("species"),
-                speciesScientificName = item.optString("speciesScientificName"), isSubspecies = item.optBoolean("isSubspecies", false),
+                speciesScientificName = item.optString("speciesScientificName"), speciesRelation = SpeciesRelation.fromStorage(item.optString("speciesRelation")),
                 genus = item.optString("genus"),
                 family = item.optString("family"), order = item.optString("order"), tags = legacyTags,
                 tagValues = tagValues, isShared = item.optBoolean("shared"),
@@ -585,7 +585,7 @@ object BiodiaryApi {
         put("place", if (item.locationPrivate) "" else item.place)
         put("locationPrivate", item.locationPrivate); put("prefecture", item.prefecture)
         put("comment", item.comment); put("category", item.category.name); put("species", item.species)
-        put("speciesScientificName", item.speciesScientificName); put("isSubspecies", item.isSubspecies); put("genus", item.genus); put("family", item.family); put("order", item.order)
+        put("speciesScientificName", item.speciesScientificName); put("speciesRelation", item.speciesRelation?.name.orEmpty()); put("genus", item.genus); put("family", item.family); put("order", item.order)
         put("tags", JSONArray(item.tags))
         put("tagValues", JSONObject().apply { item.tagValues.forEach { (key, values) -> put(key, JSONArray(values)) } })
     }

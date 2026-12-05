@@ -31,6 +31,14 @@ function validate() {
       seen.add(name);
     }
   }
+  const relationNames = new Set();
+  for (const r of defs.speciesRelations) {
+    if (!codeRule.test(r.code) || !r.label) errors.push(`種との関係 ${r.code}: code・label を確認してください`);
+    for (const name of [r.code, r.label]) {
+      if (relationNames.has(name)) errors.push(`種との関係の名前「${name}」が重複しています`);
+      relationNames.add(name);
+    }
+  }
   if (!defs.categories.some(c => c.code === defs.fallbackCategory)) errors.push('fallbackCategory がジャンルの code にありません');
   const months = defs.seasons.flatMap(s => s.months).sort((a, b) => a - b);
   if (months.join() !== '1,2,3,4,5,6,7,8,9,10,11,12') errors.push('季節の months は 1〜12 月を一度ずつ含めてください');
@@ -118,6 +126,18 @@ const kotlin = {
       '}',
     ];
   },
+  speciesRelationEnum() {
+    return [
+      'enum class SpeciesRelation(val label: String) {',
+      `    ${defs.speciesRelations.map(r => `${r.code}(${q(r.label)})`).join(', ')};`,
+      '',
+      '    companion object {',
+      '        // 空や知らない値は「なし」（null）',
+      '        fun fromStorage(value: String): SpeciesRelation? = entries.firstOrNull { it.name == value }',
+      '    }',
+      '}',
+    ];
+  },
   timeBandEnum() {
     return [
       'enum class TimeBand(val label: String) {',
@@ -179,6 +199,9 @@ const python = {
     for (let i = 0; i < names.length; i += 6) lines.push('    ' + names.slice(i, i + 6).map(q).join(', ') + ',');
     return ['# サーバーが受け付けるジャンル（内部名・表示名・昔の名前）', 'OBSERVATION_CATEGORIES = frozenset({', ...lines, '})'];
   },
+  speciesRelations() {
+    return ['# 種との関係（空文字は「なし」）', `SPECIES_RELATIONS = frozenset({${defs.speciesRelations.map(r => q(r.code)).join(', ')}})`];
+  },
 };
 
 function webDefinitions() {
@@ -186,6 +209,7 @@ function webDefinitions() {
     version: defs.version,
     categories: defs.categories.map(({ code, label, color, aliases = [], selectable = true }) => ({ code, label, color, aliases, selectable })),
     fallbackCategory: defs.fallbackCategory,
+    speciesRelations: defs.speciesRelations.map(({ code, label }) => ({ code, label })),
     // ブラウザ版の Date#getMonth() に合わせて 0〜11 月に直す
     seasons: defs.seasons.map(({ code, label, color, months }) => ({ code, name: label, color, months: months.map(m => m - 1) })),
     timeBands: defs.timeBands.map(({ code, label, color, from = null, to = null }) => ({ code, label, color, from, to })),
@@ -206,12 +230,12 @@ function changelog() {
 // ---------- 反映先 ----------
 const A = 'Biodiary-Android/app/src/main/java/jp/morinote/app';
 const targets = [
-  { file: `${A}/Observation.kt`, regions: { 'season': kotlin.seasonEnum, 'category': kotlin.categoryEnum, 'time-band': kotlin.timeBandEnum } },
+  { file: `${A}/Observation.kt`, regions: { 'season': kotlin.seasonEnum, 'category': kotlin.categoryEnum, 'time-band': kotlin.timeBandEnum, 'species-relation': kotlin.speciesRelationEnum } },
   { file: `${A}/MainActivity.kt`, regions: { 'colors': kotlin.colors } },
   { file: `${A}/PrefectureCapitals.kt`, regions: { 'prefectures': kotlin.prefectures } },
   { file: 'Biodiary-Android/app/build.gradle.kts', regions: { 'version': kotlin.version } },
   { file: 'Biodiary-Android/app/src/main/assets/release-history.json', whole: () => JSON.stringify(appReleases(), null, 2) + '\n' },
-  { file: 'Biodiary-Android/server/biodiary_api.py', regions: { 'prefectures': python.prefectures, 'categories': python.categories } },
+  { file: 'Biodiary-Android/server/biodiary_api.py', regions: { 'prefectures': python.prefectures, 'categories': python.categories, 'species-relation': python.speciesRelations } },
   { file: 'Biodiary-Web/shared-definitions.js', whole: webDefinitions },
   { file: 'Biodiary-Web/release-history.json', whole: () => JSON.stringify(appReleases(), null, 2) + '\n' },
   { file: 'CHANGELOG.md', whole: changelog },

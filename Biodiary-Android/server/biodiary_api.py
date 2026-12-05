@@ -64,6 +64,10 @@ OBSERVATION_CATEGORIES = frozenset({
     "爬虫類・両生類（旧記録）", "REPTILE_AMPHIBIAN", "爬虫類・両生類",
 })
 # >>> 自動生成ここまで: categories
+# <<< 自動生成: species-relation（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
+# 種との関係（空文字は「なし」）
+SPECIES_RELATIONS = frozenset({"SUBSPECIES", "RELATED"})
+# >>> 自動生成ここまで: species-relation
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4 * MAX_UPLOAD_BYTES + 64 * 1024
@@ -477,11 +481,13 @@ def validate_observation(payload: dict[str, Any], forced_id: str | None = None) 
         result["latitude"] = latitude
         result["longitude"] = longitude
     result["locationPrivate"] = location_private
-    # 亜種のチェック（古いアプリは送ってこないので、ないときは「亜種ではない」）
-    is_subspecies = payload.get("isSubspecies", False)
-    if not isinstance(is_subspecies, bool):
+    # 種との関係（亜種・近縁種など）。古いアプリは送ってこないので、ないときは「なし」（空文字）
+    species_relation = payload.get("speciesRelation", "")
+    if species_relation is None:
+        species_relation = ""
+    if not isinstance(species_relation, str) or (species_relation and species_relation not in SPECIES_RELATIONS):
         return None
-    result["isSubspecies"] = is_subspecies
+    result["speciesRelation"] = species_relation
     result["prefecture"] = prefecture if location_private else ""
     limits = {
         "place": 300,
