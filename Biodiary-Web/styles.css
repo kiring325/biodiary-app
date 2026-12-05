@@ -112,3 +112,15 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .map-loading{white-space:normal;width:max-content;max-width:calc(100% - 24px);text-align:center;line-height:1.45;border-radius:14px}
 /* バックアップのボタンを同じ幅にする */
 .backup-card .button-row button{flex:1 1 0;min-width:0}
+
+/* 運営からのお知らせ（通知の一番上） */
+.announcement-list{display:grid;gap:8px;margin:0 0 12px}
+.announcement-item{position:relative;display:grid;gap:4px;width:100%;padding:12px 30px 12px 14px;border:1px solid #d9d91766;border-radius:12px;background:#2b3214;color:#fff;text-align:left;cursor:pointer}
+.announcement-item.unread{border-color:var(--gold);background:#353d17}
+.announcement-label{justify-self:start;padding:2px 8px;border-radius:999px;background:var(--gold);color:#21240e;font-size:10px;font-weight:700}
+.announcement-item strong{font-size:14px;line-height:1.4}
+.announcement-body{font-size:12px;line-height:1.6;color:#e5eadb;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.announcement-item.open .announcement-body{display:block;-webkit-line-clamp:unset}
+.announcement-item small{font-size:10px;color:#c9d1bf}
+.announcement-item .notification-unread-dot{position:absolute;top:14px;right:12px;width:8px;height:8px;margin:0}
+.announcement-item:focus-visible{outline:2px solid #d9d917;outline-offset:2px}

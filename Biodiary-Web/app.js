@@ -108,17 +108,20 @@
   async function serverRequest(path,options={}){const base=communitySession?.baseUrl||serverBase();if(!/^https:\/\//i.test(base))throw new Error('CloudflareのAPI URLを入力してください。');const onPi=path.startsWith('/api/v1/tag-groups')||path.startsWith('/api/v1/observations')||path.startsWith('/api/v1/notifications')||/^\/api\/v1\/community\/members\/BD-[A-F0-9]{8,12}\/observations$/.test(path.split('?')[0]);const headers=new Headers(options.headers||{});headers.set('Accept','application/json');if(!onPi&&communitySession?.token)headers.set('Authorization',`Bearer ${communitySession.token}`);const response=onPi?await piFetch(path,{...options,headers}):await fetch(base+path,{...options,headers});const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||`サーバーとの通信に失敗しました（${response.status}）`);return body;}
   function setServerMessage(message){$('#server-status').textContent=message;}
   async function checkServer(){setServerMessage('接続を確認しています…');try{const r=await serverRequest('/api/v1/status');setServerMessage(`接続できました：${r.service}`);}catch(e){setServerMessage(e.message||'接続できませんでした');}}
-  let notificationState={key:'',items:[],unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
+  let notificationState={key:'',items:[],announcements:[],announcementUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
   function notificationSessionKey(){return (communitySession?.token||'')+':'+!!communitySession?.communityMember;}
   function syncNotificationSession(){
     const key=notificationSessionKey();
     if(notificationState.key===key)return;
-    notificationState={key,items:[],unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
+    notificationState={key,items:[],announcements:[],announcementUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
     renderNotificationBadge();renderNotifications();
     if(communitySession?.communityMember)refreshNotifications();
   }
+  // いいね・コメントの未読と、運営からのお知らせの未読を合わせた件数
+  function totalUnread(state){return state.unread+state.announcementUnread;}
+  function applyNotificationCounts(state,response){state.unread=Math.max(0,Number(response.unreadCount)||0);state.announcementUnread=Math.max(0,Number(response.announcementUnreadCount)||0);}
   function renderNotificationBadge(){
-    const count=notificationState.unread,badge=$('#notification-badge');
+    const count=totalUnread(notificationState),badge=$('#notification-badge');
     badge.hidden=!count;badge.textContent=count>99?'99+':String(count);
     $('#notification-bell').setAttribute('aria-label','通知を開く・未読'+count+'件');
   }
@@ -131,7 +134,8 @@
       if(notificationState!==state||state.key!==notificationSessionKey())return;
       const page=response.notifications||[];
       state.items=(before?[...state.items,...page]:page).filter((item,i,all)=>all.findIndex(other=>other.id===item.id)===i);
-      state.unread=Math.max(0,Number(response.unreadCount)||0);state.newest=Number(response.newestId)||0;
+      applyNotificationCounts(state,response);state.newest=Number(response.newestId)||0;
+      if(!before&&Array.isArray(response.announcements))state.announcements=response.announcements;
       state.before=response.nextBefore||null;state.loaded=true;state.fetchedAt=Date.now();renderNotificationBadge();
     }catch(error){if(notificationState===state)state.error=error.message||'通知を取得できませんでした';}
     finally{state.busy=false;if(notificationState===state)renderNotifications();}
@@ -144,16 +148,28 @@
     const root=$('#notification-panel');if(!root)return;
     if(!communitySession?.communityMember){root.innerHTML='<p>'+(!communitySession?'ログインすると通知を確認できます。':'コミュニティに参加すると、コメント・返信・いいねの通知を確認できます。')+'</p>';return;}
     const state=notificationState;
-    root.innerHTML=`<div class="notification-tools"><small>未読${state.unread}件</small><button type="button" class="quiet-button" data-refresh-notifications ${state.busy?'disabled':''}>更新</button><button type="button" class="quiet-button" data-read-all ${state.busy||!state.unread||!state.newest?'disabled':''}>すべて既読にする</button></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}${state.busy?'<p class="notification-loading" role="status">読み込み中…</p>':''}<div class="notification-list">${state.items.map(item=>{
+    root.innerHTML=`<div class="notification-tools"><small>未読${totalUnread(state)}件</small><button type="button" class="quiet-button" data-refresh-notifications ${state.busy?'disabled':''}>更新</button><button type="button" class="quiet-button" data-read-all ${state.busy||!((state.unread&&state.newest)||state.announcementUnread)?'disabled':''}>すべて既読にする</button></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}${state.busy?'<p class="notification-loading" role="status">読み込み中…</p>':''}${state.announcements.length?`<section class="announcement-list" aria-label="運営からのお知らせ">${state.announcements.map(item=>{
+      const open=state.openAnnouncement===item.id;
+      return `<button type="button" class="announcement-item ${item.read?'':'unread'} ${open?'open':''}" data-announcement-id="${item.id}" aria-expanded="${open}" ${state.busy?'disabled':''}><span class="announcement-label">お知らせ</span><strong>${esc(item.title)}</strong><span class="announcement-body">${esc(open?item.body:item.body.replace(/\s+/g,' '))}</span><small>${esc(localDateTime(item.createdAt))}${open?'':'・タップで全文を表示'}</small>${item.read?'':'<span class="notification-unread-dot" aria-label="未読"></span>'}</button>`;
+    }).join('')}</section>`:''}<div class="notification-list">${state.items.map(item=>{
       const actor=communityMembers.find(m=>m.accountId===item.actor?.accountId)||item.actor||{},name=actor.displayName||actor.loginName||'メンバー';
       const action=item.kind==='like'?'さんがあなたの投稿にいいねしました':item.kind==='reply'?'さんがあなたのコメントに返信しました':'さんがあなたの投稿にコメントしました';
       const cached=observations.find(o=>o.id===item.observationId);
       return `<button type="button" class="notification-item ${item.read?'':'unread'}" data-notification-id="${item.id}" ${state.busy?'disabled':''}><span class="notification-avatar">${actor.avatarDataUrl?`<img src="${esc(actor.avatarDataUrl)}" alt="">`:esc(name.slice(0,1))}</span><span class="notification-content"><span>${esc(name+action)}</span><strong>${esc(item.observationName)}</strong>${item.commentBody?`<span class="notification-excerpt">${esc(item.commentBody)}</span>`:''}<small>${esc(localDateTime(item.createdAt))}</small></span>${cached?.photo?`<span class="notification-photo"><img src="${photoUrl(cached)}" alt=""></span>`:''}${item.read?'':'<span class="notification-unread-dot" aria-label="未読"></span>'}</button>`;
-    }).join('')||(!state.busy&&state.loaded?'<p>通知はまだありません。</p>':'')}</div>${state.before?`<button type="button" class="secondary-button wide" data-older-notifications ${state.busy?'disabled':''}>以前の通知を読み込む</button>`:''}`;
+    }).join('')||(!state.busy&&state.loaded&&!state.announcements.length?'<p>通知はまだありません。</p>':'')}</div>${state.before?`<button type="button" class="secondary-button wide" data-older-notifications ${state.busy?'disabled':''}>以前の通知を読み込む</button>`:''}`;
     root.onclick=async event=>{
       const button=event.target.closest('button');if(!button||state.busy||notificationState!==state)return;
       if(button.hasAttribute('data-refresh-notifications'))return refreshNotifications();
       if(button.hasAttribute('data-older-notifications'))return refreshNotifications(state.before);
+      if(button.dataset.announcementId){
+        const announcement=state.announcements.find(a=>String(a.id)===button.dataset.announcementId);if(!announcement)return;
+        state.openAnnouncement=state.openAnnouncement===announcement.id?null:announcement.id;
+        if(announcement.read)return renderNotifications();
+        announcement.read=true;renderNotifications();const token=communitySession.token;
+        try{const response=await serverRequest('/api/v1/notifications/read',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({announcementIds:[announcement.id]})});if(notificationState===state&&communitySession?.token===token){applyNotificationCounts(state,response);renderNotificationBadge();renderNotifications();}}
+        catch(error){announcement.read=false;if(notificationState===state){state.error=error.message||'お知らせを既読にできませんでした';renderNotifications();}}
+        return;
+      }
       const item=state.items.find(item=>String(item.id)===button.dataset.notificationId);
       const all=button.hasAttribute('data-read-all');if(!all&&!item)return;
       state.busy=true;state.error='';renderNotifications();const token=communitySession.token;
@@ -161,7 +177,7 @@
         const mark=async()=>{
           const response=await serverRequest('/api/v1/notifications/read',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(all?{all:true,throughId:state.newest}:{ids:[item.id]})});
           if(notificationState!==state||communitySession?.token!==token)return;
-          state.unread=Math.max(0,Number(response.unreadCount)||0);
+          applyNotificationCounts(state,response);if(all)state.announcements=state.announcements.map(a=>({...a,read:true}));
           state.items=state.items.map(row=>all&&row.id<=state.newest||row.id===item?.id?{...row,read:true}:row);renderNotificationBadge();
         };
         if(all)await mark();else await openSharedProfilePost(item.observationId,root,token,mark);

@@ -141,9 +141,15 @@ object BiodiaryApi {
         request(session.baseUrl, "/api/v1/notifications?limit=30" + (before?.let { "&before=$it" } ?: ""), token = session.token)
     }
 
-    suspend fun readNotifications(session: BiodiarySession, ids: List<Long> = emptyList(), throughId: Long? = null) = withContext(Dispatchers.IO) {
+    suspend fun readNotifications(
+        session: BiodiarySession, ids: List<Long> = emptyList(), throughId: Long? = null, announcementIds: List<Long> = emptyList(),
+    ) = withContext(Dispatchers.IO) {
+        // throughId を渡すと、いいね・コメントとお知らせをまとめて既読にする
         val body = if (throughId != null) JSONObject().put("all", true).put("throughId", throughId)
-            else JSONObject().put("ids", JSONArray(ids))
+            else JSONObject().apply {
+                if (ids.isNotEmpty()) put("ids", JSONArray(ids))
+                if (announcementIds.isNotEmpty()) put("announcementIds", JSONArray(announcementIds))
+            }
         request(session.baseUrl, "/api/v1/notifications/read", "PATCH", body, session.token)
     }
 

@@ -43,9 +43,25 @@
 | `PATCH` / `DELETE /api/v1/observations/{id}/comments/{commentId}` | 自分のコメントの編集・削除 |
 | `GET` / `PUT` / `DELETE /api/v1/observations/{id}/likes` | いいね |
 | `GET /api/v1/observations/reactions/summary` | 共有投稿のいいね数の一覧 |
-| `GET /api/v1/notifications`、`PATCH /api/v1/notifications/read` | 通知の取得と既読 |
+| `GET /api/v1/notifications`、`PATCH /api/v1/notifications/read` | 通知（運営からのお知らせを含む）の取得と既読 |
 
 差分同期（`since` 指定）では、更新された記録に加えて現在閲覧できる記録 ID の一覧を返し、端末は一覧にない共有記録を削除します。
+
+## 運営からのお知らせ
+
+アップデートの案内などを、メンバー全員（またはコミュニティ単位）の通知に表示できます。Pi の上で `manage.py` から送ります。
+
+```sh
+# 内容と送り先の人数を確認する（まだ送らない）
+python3 manage.py announce --title "件名" --body-file announcements/本文.txt
+# 確認できたら --send を付けて送る
+python3 manage.py announce --title "件名" --body-file announcements/本文.txt --send
+```
+
+- `--community <ID>` を付けると、そのコミュニティのメンバーだけに送ります。省略すると全コミュニティに送ります。
+- お知らせは通知の一番上に表示され、メンバーごとに既読を記録します。「すべて既読にする」でお知らせも既読になります。
+- 未読の件数は `announcementUnreadCount` として、いいね・コメントの `unreadCount` とは別に返します。お知らせに対応していない古いアプリで、消せない未読が残らないようにするためです。
+- 送ったお知らせを取り消すときは、`announcements` テーブルの該当行を削除します（既読の記録も一緒に消えます）。
 
 ## テスト
 
@@ -61,6 +77,7 @@ python3 -m unittest discover -s tests
 | `tests/test_multi_photos.py` | 複数写真の保存・差し替え・位置情報の除去 |
 | `tests/test_communities.py` | コミュニティ間で投稿・メンバー・いいね・通知が分離されること |
 | `tests/test_read_only.py` | 見学専用アカウントが閲覧だけでき、書き込みは拒否されること |
+| `tests/test_announcements.py` | お知らせが送り先のメンバーだけに届き、メンバーごとに既読にできること |
 
 ## 構成ファイル
 

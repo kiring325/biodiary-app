@@ -170,6 +170,20 @@ def initialize_database() -> None:
             );
             CREATE INDEX IF NOT EXISTS notifications_recipient_id ON notifications(recipient_id, id DESC);
             CREATE INDEX IF NOT EXISTS notifications_recipient_unread ON notifications(recipient_id, read_at);
+            -- 運営からのお知らせ（manage.py announce で作る）。community_id が NULL なら全コミュニティ向け
+            CREATE TABLE IF NOT EXISTS announcements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                community_id TEXT,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS announcement_reads (
+                announcement_id INTEGER NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                read_at INTEGER NOT NULL,
+                PRIMARY KEY(announcement_id, account_id)
+            );
             """
         )
         account_columns = {row["name"] for row in connection.execute("PRAGMA table_info(accounts)")}
@@ -1025,12 +1039,43 @@ def add_notification(connection, recipient_id, observation_id, kind, event_key, 
         (recipient_id, g.account["id"], observation_id, comment_id, kind, event_key, int(time.time() * 1000)))
 
 
+ANNOUNCEMENT_LIMIT = 20
+VISIBLE_ANNOUNCEMENT = "(a.community_id IS NULL OR a.community_id = ?)"
+
+
+def announcement_unread_count(connection) -> int:
+    return connection.execute("""SELECT COUNT(*) FROM announcements a WHERE """ + VISIBLE_ANNOUNCEMENT + """
+        AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.account_id = ?)""",
+        (my_community(), g.account["id"])).fetchone()[0]
+
+
+def list_announcements(connection) -> list[dict[str, Any]]:
+    rows = connection.execute("""SELECT a.*, r.read_at FROM announcements a
+        LEFT JOIN announcement_reads r ON r.announcement_id = a.id AND r.account_id = ?
+        WHERE """ + VISIBLE_ANNOUNCEMENT + " ORDER BY a.id DESC LIMIT ?",
+        (g.account["id"], my_community(), ANNOUNCEMENT_LIMIT)).fetchall()
+    return [{"id": row["id"], "title": row["title"], "body": row["body"], "createdAt": row["created_at"],
+             "read": row["read_at"] is not None} for row in rows]
+
+
+def mark_announcements_read(connection, ids, now) -> None:
+    """見られるお知らせだけを既読にする。ids が None なら見られるものすべて。"""
+    clause, params = "", []
+    if ids is not None:
+        clause = " AND a.id IN (" + ",".join("?" for _ in ids) + ")"
+        params = list(ids)
+    connection.execute("""INSERT OR IGNORE INTO announcement_reads(announcement_id, account_id, read_at)
+        SELECT a.id, ?, ? FROM announcements a WHERE """ + VISIBLE_ANNOUNCEMENT + clause,
+        [g.account["id"], now, my_community(), *params])
+
+
 def notification_counts(connection):
     row = connection.execute("""SELECT COUNT(CASE WHEN n.read_at IS NULL THEN 1 END) AS unread,
         COALESCE(MAX(n.id), 0) AS newest FROM notifications n
         JOIN observations o ON o.id = n.observation_id WHERE n.recipient_id = ? AND """ + shared_in_my_community("o"),
         (g.account["id"], my_community())).fetchone()
-    return {"unreadCount": row["unread"], "newestId": row["newest"]}
+    return {"unreadCount": row["unread"], "newestId": row["newest"],
+            "announcementUnreadCount": announcement_unread_count(connection)}
 
 
 @app.get("/api/v1/notifications")
@@ -1061,7 +1106,8 @@ def list_notifications():
             "commentBody": (row["body"] or "")[:120] if not row["deleted_at"] else "",
             "createdAt": row["created_at"], "read": row["read_at"] is not None,
             "actor": account_json(actor) if actor else None})
-    return jsonify(notifications=items, hasMore=len(rows) > limit,
+    extra = {"announcements": list_announcements(connection)} if before is None else {}
+    return jsonify(notifications=items, hasMore=len(rows) > limit, **extra,
                    nextBefore=page[-1]["id"] if len(rows) > limit else None, **notification_counts(connection))
 
 
@@ -1082,13 +1128,20 @@ def read_notifications():
         connection.execute("""UPDATE notifications SET read_at = ? WHERE recipient_id = ? AND id <= ?
             AND read_at IS NULL AND observation_id IN (SELECT id FROM observations WHERE """ + shared_in_my_community() + ")",
             (now, g.account["id"], through, my_community()))
+        mark_announcements_read(connection, None, now)
     else:
-        ids = payload.get("ids")
-        if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or any(type(i) is not int or i < 1 for i in ids):
+        def valid_ids(value):
+            return isinstance(value, list) and 1 <= len(value) <= 100 and all(type(i) is int and i >= 1 for i in value)
+        ids, announcement_ids = payload.get("ids"), payload.get("announcementIds")
+        if (ids is None and announcement_ids is None) or (ids is not None and not valid_ids(ids)) \
+                or (announcement_ids is not None and not valid_ids(announcement_ids)):
             return json_error("通知の指定が正しくありません", 400)
-        marks = ",".join("?" for _ in ids)
-        connection.execute(f"UPDATE notifications SET read_at = ? WHERE recipient_id = ? AND id IN ({marks}) AND read_at IS NULL",
-                           [now, g.account["id"], *ids])
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            connection.execute(f"UPDATE notifications SET read_at = ? WHERE recipient_id = ? AND id IN ({marks}) AND read_at IS NULL",
+                               [now, g.account["id"], *ids])
+        if announcement_ids:
+            mark_announcements_read(connection, announcement_ids, now)
     connection.commit()
     return jsonify(**notification_counts(connection))
 
