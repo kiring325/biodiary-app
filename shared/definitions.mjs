@@ -21,7 +21,7 @@ export default {
   //   selectable  … false にすると、新しく選べなくなる（昔の記録の表示用）
   // 新しいジャンルを足したときは、Raspberry Pi を先に更新すること（古い Pi は知らないジャンルを受け付けない）
   categories: [
-    { code: 'WOOD', label: '木本', color: '#4D3805' },
+    { code: 'WOOD', label: '木本', color: '#B08A40' },
     { code: 'HERB', label: '草本', color: '#8FB38F' },
     { code: 'BIRD', label: '鳥類', color: '#7A94C2' },
     { code: 'INSECT', label: '昆虫', color: '#D99648' },
@@ -31,11 +31,11 @@ export default {
     { code: 'AMPHIBIAN', label: '両生類', color: '#6FC2D0' },
     { code: 'FUNGI', label: '菌類', color: '#AC8ACB' },
     { code: 'CRUSTACEAN', label: '甲殻類', color: '#D07A6A' },
-    { code: 'MOLLUSK', label: '軟体動物', color: '#9B8FB3' },
+    { code: 'MOLLUSK', label: '軟体動物', color: '#D58AE0' },
     { code: 'ECHINODERM', label: '棘皮動物', color: '#667180' },
-    { code: 'CNIDARIAN', label: '刺胞動物', color: '#141933' },
-    { code: 'ANNELID', label: '環形動物', color: '#33141E' },
-    { code: 'ARACHNID', label: 'クモ類', color: '#804A33' },
+    { code: 'CNIDARIAN', label: '刺胞動物', color: '#7B86F0' },
+    { code: 'ANNELID', label: '環形動物', color: '#C8507A' },
+    { code: 'ARACHNID', label: 'クモ類', color: '#A8603C' },
     { code: 'OTHER', label: 'その他', color: '#A5A5A5' },
     // ver0.1.4 で「木本」「草本」に分けたので、それまでの「植物」の記録は旧記録として表示する
     { code: 'PLANT', label: '植物（旧記録）', color: '#739B72',

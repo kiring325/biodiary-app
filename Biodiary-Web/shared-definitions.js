@@ -5,7 +5,7 @@ window.BIODIARY_SHARED = {
     {
       "code": "WOOD",
       "label": "木本",
-      "color": "#4D3805",
+      "color": "#B08A40",
       "aliases": [],
       "selectable": true
     },
@@ -75,7 +75,7 @@ window.BIODIARY_SHARED = {
     {
       "code": "MOLLUSK",
       "label": "軟体動物",
-      "color": "#9B8FB3",
+      "color": "#D58AE0",
       "aliases": [],
       "selectable": true
     },
@@ -89,21 +89,21 @@ window.BIODIARY_SHARED = {
     {
       "code": "CNIDARIAN",
       "label": "刺胞動物",
-      "color": "#141933",
+      "color": "#7B86F0",
       "aliases": [],
       "selectable": true
     },
     {
       "code": "ANNELID",
       "label": "環形動物",
-      "color": "#33141E",
+      "color": "#C8507A",
       "aliases": [],
       "selectable": true
     },
     {
       "code": "ARACHNID",
       "label": "クモ類",
-      "color": "#804A33",
+      "color": "#A8603C",
       "aliases": [],
       "selectable": true
     },
