@@ -61,6 +61,17 @@ enum class TimeBand(val label: String) {
 }
 // >>> 自動生成ここまで: time-band
 
+// <<< 自動生成: species-relation（shared/definitions.mjs を直して node shared/sync.mjs で反映する。ここは直接直さない）
+enum class SpeciesRelation(val label: String) {
+    SUBSPECIES("亜種"), RELATED("近縁種"), HYBRID("交雑種"), SIMILAR("近似種");
+
+    companion object {
+        // 空や知らない値は「なし」（null）
+        fun fromStorage(value: String): SpeciesRelation? = entries.firstOrNull { it.name == value }
+    }
+}
+// >>> 自動生成ここまで: species-relation
+
 data class Observation(
     val id: String,
     val name: String,
@@ -73,6 +84,8 @@ data class Observation(
     val category: LifeCategory = LifeCategory.OTHER,
     val species: String = "",
     val speciesScientificName: String = "",
+    // 種との関係（亜種・近縁種など）。null は「なし」
+    val speciesRelation: SpeciesRelation? = null,
     val genus: String = "",
     val family: String = "",
     val order: String = "",
