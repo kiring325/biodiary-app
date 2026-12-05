@@ -84,3 +84,8 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .detail-actions{display:grid;grid-template-columns:1fr 1fr}
 .detail-actions[hidden],.detail-actions>[hidden]{display:none}
 .detail-actions>#detail-share{grid-column:1/-1}
+/* 地図の絞り込み：見出しの幅をそろえ、ボタンの開始位置を縦に合わせる */
+.season-filter-row{flex:1 1 auto}
+.custom-filter-row{gap:10px}
+.custom-filter-row>span{flex:0 0 4.6em;width:4.6em;font-size:13px;font-weight:700;line-height:1.3;white-space:normal;overflow-wrap:anywhere;color:#f1f5ea}
+@media(max-width:700px){#map-view .section-heading>.button-row{flex:1 1 100%;max-width:none}#map-view .section-heading>.button-row button{min-height:40px}}
