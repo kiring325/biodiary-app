@@ -2,8 +2,8 @@
 
 Biodiary は、身近な生きものの写真に撮影場所や分類情報を添えて記録し、地図と図鑑で振り返ることができる自然観察アルバムです。Android アプリとブラウザ版（PWA）の 2 つのクライアントを提供しており、招待制のコミュニティ内で観察記録を共有し、コメントやいいねで交流できます。
 
-- 公開サイト（ブラウザ版）：https://biodiary-album.pages.dev/
-- **見学用リンク：https://biodiary-album.pages.dev/?guest**（閲覧専用の見学用アカウントで自動的にログインし、生物部コミュニティの記録を見られます）
+- 公開サイト（ブラウザ版）：[https://biodiary-album.pages.dev/](https://biodiary-album.pages.dev/)
+- **見学用リンク：[https://biodiary-album.pages.dev/?guest](https://biodiary-album.pages.dev/?guest)**（閲覧専用の見学用アカウントで自動的にログインし、生物部コミュニティの記録を見られます）
 - 現在のバージョン：ver0.1.4（2026 年 12 月公開）
 
 ---
