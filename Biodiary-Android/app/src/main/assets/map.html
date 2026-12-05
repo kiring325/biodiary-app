@@ -45,6 +45,10 @@
         map.invalidateSize({ animate: false });
         console.info(`Native viewport size applied: ${Math.round(width)}x${Math.round(height)}`);
       };
+      // 念のため、WebView 自体の大きさが変わったときも地図を合わせ直す
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 0 && window.innerHeight > 0) window.moriSetSize(window.innerWidth, window.innerHeight);
+      });
       let loadedTileCount = 0;
       const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
