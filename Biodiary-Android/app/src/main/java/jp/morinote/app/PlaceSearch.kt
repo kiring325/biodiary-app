@@ -139,7 +139,7 @@ internal fun PlaceSearchBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("地名で地図を移動（例：高尾山）") },
+                placeholder = { Text("地名で地図を移動") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                 colors = readableOutlinedTextFieldColors(),
