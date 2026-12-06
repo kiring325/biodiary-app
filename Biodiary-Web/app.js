@@ -75,6 +75,9 @@
     document.addEventListener('scroll',e=>{if(e.target.classList?.contains('chip-row'))updateChipFade(e.target);},true);
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
+    $('#sync-banner').onclick=e=>{if(e.target.closest('[data-sync-now]'))syncCommunity();};
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForSharedUpdates();});
+    setInterval(()=>{if(!document.hidden&&['map-view','book-view'].includes(currentView))checkForSharedUpdates({force:true});},UPDATE_CHECK_INTERVAL);
     $('#filter-groups').onclick=e=>{if(e.target.closest('[data-delete-group]'))return handleGroupAction(e);const id=e.target.closest('[data-filter-group-toggle]')?.dataset.filterGroupToggle;if(!id)return;selectedFilterGroups.has(id)?selectedFilterGroups.delete(id):selectedFilterGroups.add(id);saveSelectedFilterGroups();renderMapFilters();renderMapPins();};
     for(const id of ['filter-groups','map-filters'])$(`#${id}`).addEventListener('wheel',e=>{const row=e.target.closest('.chip-row');if(!row||row.scrollWidth<=row.clientWidth||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;row.scrollLeft+=e.deltaY;e.preventDefault();},{passive:false});
     $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);renderMapFilters();renderMapPins();if(b.dataset.filterKey==='share')renderSharingFilters(),renderBook();};
@@ -205,11 +208,11 @@
   async function loadAccountObservations(accountId, previousAccountId=''){const all=await dbGetAll();for(const item of all){if(item.localAccountId)continue;item.localAccountId=item.owner?.accountId||previousAccountId||accountId;await dbPutObservation(item);}observations=all.filter(item=>item.localAccountId===accountId||(communitySession?.communityMember&&item.isShared&&item.owner?.accountId));renderSharingFilters();renderMapPins();renderBook();}
   async function applyServerProfile(account){if(!account)return;const previousAccountId=profile.accountId||'';if(previousAccountId&&previousAccountId!==account.accountId){profile.avatar='';profile.avatarUpdatedAt=0;}if(account.avatarUrl&&(!profile.avatar||profile.avatarUpdatedAt!==account.avatarUpdatedAt)){try{const response=await piFetch(account.avatarUrl);if(response.ok)profile.avatar=await blobToDataUrl(await response.blob());}catch{}}profile={...profile,accountId:account.accountId,id:account.accountId,loginName:account.loginName||'',name:account.displayName||profile.name,message:account.message||'',registeredAt:account.registeredAt||profile.registeredAt,avatarUrl:account.avatarUrl||'',avatarUpdatedAt:account.avatarUpdatedAt||0};await dbSet('profile',profile);await loadAccountObservations(account.accountId,previousAccountId);renderAccount();}
   async function loginCommunity(){setServerMessage('ログインしています…');try{const base=serverBase(),r=await fetch(base+'/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({loginName:$('#server-login-name').value.trim(),password:$('#server-password').value})});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||`ログインに失敗しました（${r.status}）`);await finishLogin(base,data);}catch(e){setServerMessage(e.message||'ログインできませんでした');}}
-  async function finishLogin(base,data){setCommunitySession({baseUrl:base,token:data.token,accountId:data.account.accountId,displayName:data.account.displayName,communityMember:!!data.account.communityMember});await applyServerProfile(data.account);if(data.account.communityMember)await refreshCommunityMembers().catch(()=>{});setServerMessage('ログインしました。');maybeShowOnboardingGuide(data.account);}
+  async function finishLogin(base,data){setCommunitySession({baseUrl:base,token:data.token,accountId:data.account.accountId,displayName:data.account.displayName,communityMember:!!data.account.communityMember});await applyServerProfile(data.account);if(data.account.communityMember)await refreshCommunityMembers().catch(()=>{});setServerMessage('ログインしました。');maybeShowOnboardingGuide(data.account);checkForSharedUpdates({force:true});}
   // URL に ?guest を付けて開いたとき、見学用アカウントでログインする（パスワードはサーバー側で管理し、URL には含めない）
   async function loginAsGuest(){setServerMessage('見学用アカウントでログインしています…');try{const base=serverBase(),r=await fetch(base+'/api/v1/auth/guest',{method:'POST',headers:{'Accept':'application/json'}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||`見学用アカウントでログインできませんでした（${r.status}）`);await finishLogin(base,data);notify('見学用アカウントでログインしました。閲覧だけができます。');}catch(e){setServerMessage(e.message||'見学用アカウントでログインできませんでした');switchView('account-view');}}
   async function registerCommunity(){setServerMessage('アカウントを作成しています…');try{const base=serverBase();if(!/^https:\/\//i.test(base))throw new Error('接続先にはhttps:// URLを入力してください。');const r=await fetch(base+'/api/v1/auth/register',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({loginName:$('#server-login-name').value.trim(),password:$('#server-password').value,displayName:$('#server-display-name').value.trim()})});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||`登録に失敗しました（${r.status}）`);setCommunitySession({baseUrl:base,token:data.token,accountId:data.account.accountId,displayName:data.account.displayName,communityMember:!!data.account.communityMember});await applyServerProfile(data.account);setServerMessage('アカウントを作成しました。');maybeShowOnboardingGuide(data.account);}catch(e){setServerMessage(e.message||'登録できませんでした');}}
-  async function joinCommunity(){if(!communitySession)return;const code=$('#community-invite').value.trim();if(!code)return notify('招待コードを入力してください');try{const result=await serverRequest('/api/v1/community/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inviteCode:code})});communitySession={...communitySession,communityMember:!!result.account.communityMember};piTicket=null;sessionStorage.setItem('biodiary-session',JSON.stringify(communitySession));renderCommunitySession();await refreshCommunityMembers().catch(()=>{});$('#community-invite').value='';notify('コミュニティに参加しました');}catch(error){notify(error.message||'コミュニティに参加できませんでした');}}
+  async function joinCommunity(){if(!communitySession)return;const code=$('#community-invite').value.trim();if(!code)return notify('招待コードを入力してください');try{const result=await serverRequest('/api/v1/community/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inviteCode:code})});communitySession={...communitySession,communityMember:!!result.account.communityMember};piTicket=null;sessionStorage.setItem('biodiary-session',JSON.stringify(communitySession));renderCommunitySession();await refreshCommunityMembers().catch(()=>{});$('#community-invite').value='';notify('コミュニティに参加しました');checkForSharedUpdates({force:true});}catch(error){notify(error.message||'コミュニティに参加できませんでした');}}
   async function logoutCommunity(){try{await serverRequest('/api/v1/auth/logout',{method:'POST'});}catch{}setCommunitySession(null);setServerMessage('ログアウトしました。端末内の記録は残っています。');}
   async function renderSyncStatus(){
     const el=$('#sync-status');
@@ -218,9 +221,39 @@
     const state=await dbGet('sync-status-'+communitySession.accountId).catch(()=>null);
     el.textContent=state?'前回の同期：'+new Date(state.at).toLocaleString('ja-JP')+'（更新'+state.records+'件・写真'+state.photos+'枚'+(state.failures?'・未取得'+state.failures+'枚':'')+'）':'まだ同期していません。';
   }
+  // 共有記録の新着：前回の同期以降に更新された投稿の文字情報だけを問い合わせ（写真は落とさない）、
+  // 新着があれば地図・図鑑の上に「今すぐ同期」の帯を出す。まだ一度も同期していなければ自動で同期する
+  const UPDATE_CHECK_LIMIT=50,UPDATE_CHECK_INTERVAL=5*60*1000;
+  let sharedUpdates={count:0,more:false,deleted:0},syncRunning=false,syncAuto=false,syncFailed=false,lastUpdateCheck=0;
+  async function checkForSharedUpdates({force=false}={}){
+    if(!communitySession?.communityMember||syncRunning)return;
+    if(!force&&Date.now()-lastUpdateCheck<60000)return;
+    lastUpdateCheck=Date.now();
+    const accountId=communitySession.accountId,since=Number(await dbGet('sync-cursor-'+accountId).catch(()=>0))||0;
+    if(!since){syncAuto=true;try{await syncCommunity();}finally{syncAuto=false;renderSyncBanner();}return;}
+    try{
+      const page=await serverRequest('/api/v1/observations?limit='+UPDATE_CHECK_LIMIT+'&offset=0&since='+since);
+      if(communitySession?.accountId!==accountId||syncRunning)return;
+      const list=page.observations||[];
+      const changed=list.filter(remote=>{const prior=observations.find(o=>o.id===remote.id);if(prior&&remote.owner?.accountId===accountId)return false;return !prior||prior.remoteUpdatedAt!==(Number(remote.updatedAt)||0);}).length;
+      const visible=Array.isArray(page.visibleIds)?new Set(page.visibleIds):null;
+      const deleted=visible?observations.filter(o=>o.owner?.accountId&&o.owner.accountId!==accountId&&!visible.has(o.id)).length:0;
+      sharedUpdates={count:changed,more:list.length===UPDATE_CHECK_LIMIT&&changed===UPDATE_CHECK_LIMIT,deleted};
+    }catch{/* 確認に失敗しても、手動の同期はコミュニティ画面からできるので黙っておく */}
+    renderSyncBanner();
+  }
+  function renderSyncBanner(){
+    const el=$('#sync-banner');if(!el)return;
+    const pending=sharedUpdates.count>0||sharedUpdates.deleted>0;
+    const show=!!communitySession?.communityMember&&['map-view','book-view'].includes(currentView)&&(syncRunning||syncFailed||pending);
+    el.hidden=!show;el.classList.toggle('busy',syncRunning);if(!show){el.innerHTML='';return;}
+    if(syncRunning){el.innerHTML=`<span class="sync-banner-spinner" aria-hidden="true"></span><span class="sync-banner-text">${syncAuto?'みんなの共有記録を読み込んでいます…':'共有記録を同期しています…'}</span>`;return;}
+    const text=syncFailed?'共有記録を読み込めませんでした。':sharedUpdates.count?`新しい共有記録が${sharedUpdates.count}件${sharedUpdates.more?'以上':''}あります`:'共有記録に変更があります';
+    el.innerHTML=`<span class="sync-banner-text">${text}</span><button type="button" class="sync-banner-button" data-sync-now>${syncFailed?'もう一度読み込む':'今すぐ同期'}</button>`;
+  }
   async function syncCommunity(){
     if(!communitySession?.communityMember)return setServerMessage('コミュニティに参加すると共有記録を同期できます。');
-    const button=$('#server-sync');if(button.disabled)return;setButtonLoading(button,true,'同期しています…');
+    const button=$('#server-sync');if(button.disabled||syncRunning)return;setButtonLoading(button,true,'同期しています…');syncRunning=true;syncFailed=false;renderSyncBanner();
     const accountId=communitySession.accountId,key='sync-cursor-'+accountId,since=Number(await dbGet(key).catch(()=>0))||0;
     let offset=0,serverTime=0,visibleIds=null,changed=0,photosDownloaded=0;
     const failures=[];
@@ -261,10 +294,11 @@
       if(serverTime&&!failures.length)await dbSet(key,serverTime);
       await dbSet('sync-status-'+accountId,{at:Date.now(),records:changed,photos:photosDownloaded,failures:failures.length});
       await dbSet('groups',groups);renderCustomFilters();renderSharingFilters();renderMapPins();renderBook();await refreshGuideReactions();await renderSyncStatus();
+      sharedUpdates={count:0,more:false,deleted:0};if(syncAuto&&changed)notify('みんなの共有記録を読み込みました');
       setServerMessage('同期完了：更新'+changed+'件・写真'+photosDownloaded+'枚'+(failures.length?'。未取得の写真は次回再試行します。':''));
       if(failures.length)showModal('同期できなかった写真','<p>ほかの記録は同期しました。通信が復旧したら、もう一度同期してください。</p><ul>'+failures.map(message=>'<li>'+esc(message)+'</li>').join('')+'</ul>');
-    }catch(error){$('#sync-status').textContent='同期に失敗しました。もう一度「共有記録を同期」を押してください。';setServerMessage(error.message||'同期できませんでした');}
-    finally{setButtonLoading(button,false);}
+    }catch(error){syncFailed=true;$('#sync-status').textContent='同期に失敗しました。もう一度「共有記録を同期」を押してください。';setServerMessage(error.message||'同期できませんでした');}
+    finally{setButtonLoading(button,false);syncRunning=false;lastUpdateCheck=Date.now();renderSyncBanner();}
   }
   async function refreshCommunityMembers(){await refreshCommunitySettings();
     if(!communitySession?.communityMember){communityMembers=[];renderCommunity();renderAvatarState();return;}
@@ -318,7 +352,7 @@
   function renderCommunity(){const root=$('#community-members');renderCommunitySession();if(!communitySession){root.innerHTML='<p class="account-note">アカウントにログインしてください。</p>';return;}if(!communitySession.communityMember){root.innerHTML='<p class="account-note">参加前でも地図と図鑑を利用できます。</p>';return;}root.innerHTML=communityMembers.length?communityMembers.map(m=>`<article class="community-member"><button type="button" class="member-avatar" data-profile="${esc(m.accountId)}" aria-label="${esc(m.displayName||m.loginName)}のプロフィール">${m.avatarDataUrl?`<img src="${m.avatarDataUrl}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1).toUpperCase())}</button><div><strong>${esc(m.displayName||m.loginName)}</strong><small>アカウントID：${esc(m.accountId)}</small>${m.avatarUrl&&!m.avatarDataUrl?'<small>アイコンを読み込めませんでした</small>':''}<p>${esc(m.message||'ひとことはまだありません')}</p></div></article>`).join(''):'<p class="account-note">メンバー情報を読み込んでいます。更新を押してください。</p>';}
   function resizeAvatar(source){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(source),image=new Image();image.onload=()=>{const side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);URL.revokeObjectURL(url);canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('アイコンを処理できませんでした')),'image/jpeg',.82);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('アイコンを読み込めませんでした'));};image.src=url;});}
   async function uploadAvatar(source){if(!communitySession)throw new Error('アカウントにログインしてください');const blob=source instanceof Blob?source:await(await fetch(source)).blob();const compact=await resizeAvatar(blob),form=new FormData();form.append('avatar',compact,'avatar.jpg');const upload=await piFetch('/api/v1/account/me/avatar',{method:'PUT',body:form});const result=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(result.error||`アイコンの保存に失敗しました（${upload.status}）`);if(!result.account?.avatarUrl)throw new Error('サーバーがアイコンの保存を確認できませんでした');const response=await serverRequest('/api/v1/account/me/avatar-updated',{method:'POST'});return response.account;}
-  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}}
+  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
   // 地図の絞り込み（Android版と同じ作り）：上の列で絞り込みの種類を選び、選んだ種類のタグの列だけを出す
   const FILTER_GROUPS_KEY='biodiary-map-filter-groups';
   const selectedFilterGroups=(()=>{try{const saved=JSON.parse(localStorage.getItem(FILTER_GROUPS_KEY)||'null');if(Array.isArray(saved))return new Set(saved.map(String));}catch{}return new Set(['season','time']);})();
@@ -892,6 +926,7 @@
     else if(!communitySession)switchView('account-view');
     else {try{const response=await serverRequest('/api/v1/account/me');communitySession={...communitySession,displayName:response.account.displayName,communityMember:!!response.account.communityMember};sessionStorage.setItem('biodiary-session',JSON.stringify(communitySession));renderCommunitySession();await applyServerProfile(response.account);if(communitySession.communityMember)await refreshCommunityMembers();maybeShowOnboardingGuide(response.account);}catch(error){setServerMessage('アカウント情報を更新できませんでした。再ログインが必要な場合があります。');}}
     resizeMap();
+    checkForSharedUpdates({force:true});
   }catch(error){console.error(error);const status=$('#map-loading');if(status){status.textContent=`地図を初期化できませんでした：${error?.message||'原因不明'}`;status.classList.remove('hidden');}notify('画面の初期化に失敗しました。');}}
   start();
   if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(console.warn));

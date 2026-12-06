@@ -296,6 +296,49 @@ private fun NatureAlbumApp() {
     var sharingMessage by remember { mutableStateOf("") }
     var userProfile by remember { mutableStateOf(UserProfileStore.load(context)) }
     var serverSession by remember { mutableStateOf(BiodiarySessionStore.load(context)) }
+    // 共有記録の新着のお知らせ（地図・図鑑の上の帯）
+    var sharedSyncRunning by remember { mutableStateOf(false) }
+    var sharedSyncAutomatic by remember { mutableStateOf(false) }
+    var sharedSyncFailed by remember { mutableStateOf(false) }
+    var sharedUpdates by remember { mutableStateOf<SharedUpdateCheck?>(null) }
+    var lastSharedUpdateCheck by remember { mutableLongStateOf(0L) }
+    // 共有記録の同期。コミュニティ画面のボタン・帯の「今すぐ同期」・初回の自動同期の共通の処理
+    suspend fun runSharedSync(automatic: Boolean): ObservationSyncResult {
+        val activeSession = serverSession ?: error("先にログインしてください。")
+        check(!sharedSyncRunning) { "同期中です。終わるまでお待ちください。" }
+        sharedSyncRunning = true; sharedSyncAutomatic = automatic; sharedSyncFailed = false
+        try {
+            val synchronized = BiodiaryApi.syncObservations(context, activeSession)
+            userTagGroups.clear()
+            userTagGroups.addAll(TagGroupStore.load(context))
+            observations.clear()
+            observations.addAll(synchronized.observations)
+            val members = runCatching { BiodiaryApi.communityMembers(context, activeSession) }
+                .getOrDefault(communityMembers.toList())
+            communityMembers.clear()
+            communityMembers.addAll(members)
+            sharedUpdates = null
+            return synchronized
+        } catch (error: Throwable) {
+            if (error !is kotlinx.coroutines.CancellationException) sharedSyncFailed = true
+            throw error
+        } finally {
+            sharedSyncRunning = false; sharedSyncAutomatic = false
+            lastSharedUpdateCheck = System.currentTimeMillis()
+        }
+    }
+
+    // 新着の確認。まだ一度も同期していなければ自動で同期する。失敗しても黙っておく（コミュニティ画面から同期できる）
+    suspend fun checkSharedUpdates(force: Boolean) {
+        val activeSession = serverSession ?: return
+        if (!activeSession.communityMember || sharedSyncRunning) return
+        if (!force && System.currentTimeMillis() - lastSharedUpdateCheck < 60_000) return
+        lastSharedUpdateCheck = System.currentTimeMillis()
+        val result = runCatching { BiodiaryApi.checkSharedUpdates(context, activeSession) }.getOrNull() ?: return
+        if (serverSession?.accountId != activeSession.accountId) return
+        // 初回の自動同期は、タブを切り替えても止まらないよう画面全体のスコープで動かす
+        if (result.neverSynced) scope.launch { runCatching { runSharedSync(true) } } else if (!sharedSyncRunning) sharedUpdates = result
+    }
     var showGuideFor by remember { mutableStateOf<String?>(null) }
     var avatarSyncAttemptedToken by remember { mutableStateOf<String?>(null) }
 
@@ -489,6 +532,10 @@ private fun NatureAlbumApp() {
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (serverSession?.communityMember == true && selectedTab in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA)) {
+                SharedSyncBanner(sharedSyncRunning, sharedSyncAutomatic, sharedSyncFailed, sharedUpdates,
+                    onSyncNow = { scope.launch { runCatching { runSharedSync(false) } } })
+            }
             if (selectedTab == MainTab.ENCYCLOPEDIA) {
                 CatalogScreen(accountObservations, communityMembers.toList(), selectedGroupValues[BuiltInGroup.SHARING.id].orEmpty(),
                     onProfileClick = { profileId = it },
@@ -506,19 +553,7 @@ private fun NatureAlbumApp() {
                 CommunityScreen(serverSession, communityMembers.toList(),
                     onProfileClick = { profileId = it },
                     onSessionChanged = { updated -> serverSession = updated },
-                    onSync = {
-                        val activeSession = serverSession ?: error("先にログインしてください。")
-                        val synchronized = BiodiaryApi.syncObservations(context, activeSession)
-                        userTagGroups.clear()
-                        userTagGroups.addAll(TagGroupStore.load(context))
-                        observations.clear()
-                        observations.addAll(synchronized.observations)
-                        val members = runCatching { BiodiaryApi.communityMembers(context, activeSession) }
-                            .getOrDefault(communityMembers.toList())
-                        communityMembers.clear()
-                        communityMembers.addAll(members)
-                        synchronized
-                    },
+                    onSync = { runSharedSync(false) },
                 )
             } else if (selectedTab == MainTab.PERSONAL || serverSession == null) {
                 PersonalScreen(
@@ -770,6 +805,15 @@ private fun NatureAlbumApp() {
 
     if (showReleaseHistory) {
         ReleaseHistoryDialog(onDismiss = { showReleaseHistory = false })
+    }
+
+    LaunchedEffect(selectedTab, serverSession?.token, serverSession?.communityMember) {
+        if (selectedTab !in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA) || serverSession?.communityMember != true) return@LaunchedEffect
+        checkSharedUpdates(force = false)
+        while (true) {
+            delay(5 * 60_000L)
+            checkSharedUpdates(force = true)
+        }
     }
 
     LaunchedEffect(selectedTab, serverSession?.token) {

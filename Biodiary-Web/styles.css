@@ -153,3 +153,11 @@ button.is-loading,button.is-loading:disabled{opacity:1;cursor:progress}
 button.is-loading::before{content:"";display:inline-block;flex:0 0 auto;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:button-spin .8s linear infinite}
 @keyframes button-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){button.is-loading::before{animation-duration:2.4s}}
+/* 共有記録の新着のお知らせ（地図・図鑑の上） */
+.sync-banner{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:10px 12px 10px 14px;border:1px solid var(--gold);border-radius:12px;background:#323a16;color:#fff;font-size:13px;line-height:1.5}
+.sync-banner[hidden]{display:none}
+.sync-banner-text{flex:1 1 auto;min-width:0}
+.sync-banner-button{flex:0 0 auto;min-height:34px;padding:0 14px;border:0;border-radius:999px;background:var(--gold);color:#21240e;font-size:13px;font-weight:700;cursor:pointer}
+.sync-banner-button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.sync-banner-spinner{flex:0 0 auto;width:15px;height:15px;border:2px solid var(--gold);border-right-color:transparent;border-radius:50%;animation:button-spin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.sync-banner-spinner{animation-duration:2.4s}}
