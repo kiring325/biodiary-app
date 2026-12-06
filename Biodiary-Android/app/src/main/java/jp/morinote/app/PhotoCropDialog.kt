@@ -87,7 +87,7 @@ internal fun PhotoCropDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!circularFrame) TextButton(onClick = onUseOriginal, enabled = !saving) { Text("そのまま使う") }
+                if (!circularFrame) TextButton(colors = readableTextButtonColors(), onClick = onUseOriginal, enabled = !saving) { Text("そのまま使う") }
                 Button(
                     onClick = {
                         val source = bitmap ?: return@Button
@@ -104,7 +104,7 @@ internal fun PhotoCropDialog(
                 ) { Text(if (saving) "作成中…" else if (circularFrame) "この範囲で保存" else "切り抜いて使う") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("キャンセル") } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss, enabled = !saving) { Text("キャンセル") } },
     )
 }
 

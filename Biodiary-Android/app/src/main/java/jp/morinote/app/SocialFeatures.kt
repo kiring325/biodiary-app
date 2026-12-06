@@ -157,11 +157,11 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
         busy = false
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = { refresh() }, enabled = !busy) { Text("更新", color = Color.White) }
+        TextButton(colors = readableTextButtonColors(), onClick = { refresh() }, enabled = !busy) { Text("更新", color = Color.White) }
     }
     if (error.isNotBlank()) Text(error, color = Color(0xFFFFAAAA), style = MaterialTheme.typography.bodySmall)
     nextBefore?.let { before ->
-        OutlinedButton(onClick = { refresh(before) }, enabled = !busy) { Text("以前のコメントを読み込む") }
+        OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { refresh(before) }, enabled = !busy) { Text("以前のコメントを読み込む") }
     }
     if (comments.isEmpty()) Text(if (busy) "読み込み中…" else "まだコメントはありません。", style = MaterialTheme.typography.bodySmall)
     commentThreads(comments).forEach { (comment, depth) ->
@@ -182,10 +182,10 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
             }
             Text(if (comment.deleted) "このコメントは削除されました" else comment.body, modifier = Modifier.padding(top = 6.dp))
             if (!comment.deleted) Row {
-                TextButton(onClick = { reply = comment }, enabled = !busy) { Text("返信", color = Color.White) }
+                TextButton(colors = readableTextButtonColors(), onClick = { reply = comment }, enabled = !busy) { Text("返信", color = Color.White) }
                 if (comment.author.accountId == session.accountId) {
-                    TextButton(onClick = { editTarget = comment; editDraft = comment.body; error = "" }, enabled = !busy) { Text("編集", color = Color.White) }
-                    TextButton(onClick = { deleteTarget = comment }, enabled = !busy) { Text("削除", color = Color(0xFFFFAAAA)) }
+                    TextButton(colors = readableTextButtonColors(), onClick = { editTarget = comment; editDraft = comment.body; error = "" }, enabled = !busy) { Text("編集", color = Color.White) }
+                    TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = comment }, enabled = !busy) { Text("削除", color = Color(0xFFFFAAAA)) }
                 }
             }
         }
@@ -193,10 +193,10 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
     reply?.let { target ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${target.author.displayName.ifBlank { target.author.loginName }}への返信", modifier = Modifier.weight(1f))
-            TextButton(onClick = { reply = null }, enabled = !busy) { Text("解除", color = Color.White) }
+            TextButton(colors = readableTextButtonColors(), onClick = { reply = null }, enabled = !busy) { Text("解除", color = Color.White) }
         }
     }
-    OutlinedTextField(draft, onValueChange = { if (it.length <= 1000) draft = it }, label = { Text(if (reply == null) "コメントを書く" else "返信を書く") },
+    OutlinedTextField(draft, colors = readableOutlinedTextFieldColors(), onValueChange = { if (it.length <= 1000) draft = it }, label = { Text(if (reply == null) "コメントを書く" else "返信を書く") },
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !busy, minLines = 2, maxLines = 6,
         supportingText = { Text("${draft.length}/1000") })
     Button(onClick = {
@@ -215,13 +215,13 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
         AlertDialog(onDismissRequest = {}, title = { Text("コメントを編集") },
             text = {
                 Column {
-                    OutlinedTextField(editDraft, onValueChange = { if (it.length <= 1000) editDraft = it },
+                    OutlinedTextField(editDraft, colors = readableOutlinedTextFieldColors(), onValueChange = { if (it.length <= 1000) editDraft = it },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy, minLines = 3, maxLines = 7,
                         supportingText = { Text("${editDraft.length}/1000") })
                     if (error.isNotBlank()) Text(error, color = Color(0xFFFFAAAA))
                 }
             },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = {
                 scope.launch {
                     busy = true; error = ""
                     runCatching { BiodiaryApi.editComment(session, observation.id, target.id, editDraft.trim()) }
@@ -233,12 +233,12 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
                     busy = false
                 }
             }, enabled = !busy && editDraft.isNotBlank()) { Text("保存", color = Color.White) } },
-            dismissButton = { TextButton(onClick = { editTarget = null; editDraft = ""; error = "" }, enabled = !busy) { Text("キャンセル", color = Color.White) } })
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { editTarget = null; editDraft = ""; error = "" }, enabled = !busy) { Text("キャンセル", color = Color.White) } })
     }
     deleteTarget?.let { target ->
         AlertDialog(onDismissRequest = { if (!busy) deleteTarget = null }, title = { Text("コメントを削除") },
             text = { Text("このコメントを削除しますか？返信は残ります。") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = {
                 scope.launch {
                     busy = true
                     runCatching { BiodiaryApi.deleteComment(session, observation.id, target.id) }
@@ -250,7 +250,7 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
                     busy = false
                 }
             }, enabled = !busy) { Text("削除", color = Color(0xFFFFAAAA)) } },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }, enabled = !busy) { Text("キャンセル", color = Color.White) } })
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = null }, enabled = !busy) { Text("キャンセル", color = Color.White) } })
     }
 }
 
@@ -304,7 +304,7 @@ internal fun MemberProfileDialog(accountId: String, session: BiodiarySession, ca
                 Text(member?.message?.ifBlank { "ひとことはまだありません" } ?: "", style = MaterialTheme.typography.bodyMedium)
                 Text("投稿件数（共有）：${total?.toString() ?: "取得中"}", color = SocialGold)
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFFAAAA))
-                OutlinedButton(onClick = { refresh() }, enabled = !busy) { Text("投稿一覧を更新") }
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { refresh() }, enabled = !busy) { Text("投稿一覧を更新") }
                 if (posts.isEmpty()) Text(if (busy) "読み込み中…" else "共有された投稿はありません。")
                 posts.chunked(4).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -321,9 +321,9 @@ internal fun MemberProfileDialog(accountId: String, session: BiodiarySession, ca
                         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (hasMore) OutlinedButton(onClick = { refresh(nextOffset) }, enabled = !busy) { Text("さらに読み込む") }
+                if (hasMore) OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { refresh(nextOffset) }, enabled = !busy) { Text("さらに読み込む") }
             }
-        }, confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる", color = Color.White) } })
+        }, confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる", color = Color.White) } })
 }
 
 @Composable
