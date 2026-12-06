@@ -61,6 +61,7 @@ object ObservationStore {
                     tags = legacyTags,
                     tagValues = tagValues,
                     isShared = item.optBoolean("isShared", false),
+                    instant = item.optBoolean("instant", false),
                     ownerAccountId = item.optString("ownerAccountId"),
                     ownerLoginName = item.optString("ownerLoginName"),
                     localAccountId = item.optString("localAccountId"),
@@ -182,6 +183,7 @@ object ObservationStore {
                     item.tagValues.forEach { (groupId, values) -> put(groupId, JSONArray(values)) }
                 })
                 put("isShared", item.isShared)
+                put("instant", item.instant)
                 put("ownerAccountId", item.ownerAccountId)
                 put("ownerLoginName", item.ownerLoginName)
                 put("localAccountId", item.localAccountId)
