@@ -22,16 +22,34 @@
 
     <main>
       <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" hidden></div>
-      <section id="map-view" class="view active">
-        <div class="section-heading"><div><p class="eyebrow">MY NATURE ALBUM</p><h1>観察記録</h1></div><div class="button-row"><button id="bulk-share" class="secondary-button">まとめて共有</button><button id="add-observation" class="primary-button">＋ 記録する</button><button id="map-new-tag-group" class="secondary-button">＋ タググループ</button></div></div>
-        <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
-        <div id="map-filters" class="custom-filters map-filters"></div>
-        <form id="place-search" class="place-search" role="search" autocomplete="off"><input id="place-search-input" type="search" placeholder="地名で地図を移動（例：高尾山）" enterkeyhint="search" aria-label="地名で地図を移動"><button type="submit" id="place-search-button" class="secondary-button">検索</button></form>
-        <p id="place-search-message" class="place-search-message" role="status" aria-live="polite" hidden></p>
-        <div id="place-results" class="place-results" hidden></div>
+      <section id="map-view" class="view active map-screen">
         <div id="map-wrap"><div id="map" aria-label="観察記録の地図"></div><div id="map-loading" class="map-loading">地図を読み込んでいます…</div></div>
-        <div id="map-summary" class="map-summary"></div>
-        <div class="map-legend"><span id="genre-legend" class="genre-legend"></span><span class="attribution">© OpenStreetMap contributors</span></div>
+        <div class="map-overlay">
+          <form id="place-search" class="place-search" role="search" autocomplete="off"><input id="place-search-input" type="search" placeholder="地名で地図を移動" enterkeyhint="search" aria-label="地名で地図を移動"><button type="submit" id="place-search-button" class="secondary-button">検索</button><button type="button" id="map-filter-button" class="map-filter-button" aria-pressed="false" aria-controls="map-sheet">絞り込み<span id="map-filter-count" class="map-filter-count" hidden></span></button></form>
+          <p id="place-search-message" class="place-search-message" role="status" aria-live="polite" hidden></p>
+          <div id="place-results" class="place-results" hidden></div>
+          <div id="active-filters" class="active-filters" role="group" aria-label="使っている絞り込み" hidden></div>
+          <div id="map-banner-slot" class="map-banner-slot"></div>
+        </div>
+        <section id="map-sheet" class="map-sheet" data-state="collapsed" aria-label="観察記録の一覧">
+          <button type="button" id="add-observation" class="map-fab" aria-label="観察を記録" title="観察を記録">＋</button>
+          <span class="map-attribution">© OpenStreetMap contributors</span>
+          <div id="map-sheet-handle" class="map-sheet-handle" role="button" tabindex="0" aria-expanded="false" aria-controls="map-sheet-body"><span class="map-sheet-grip" aria-hidden="true"></span><div class="map-sheet-head"><strong id="map-summary">0件の記録</strong><span id="map-sheet-sort" class="map-sheet-sort"></span></div></div>
+          <div id="map-sheet-body" class="map-sheet-body">
+            <div id="map-sheet-records" class="map-sheet-pane">
+              <div class="map-sheet-tools"><span id="map-sheet-note" class="map-sheet-note"></span><button type="button" id="bulk-share" class="quiet-button">まとめて共有</button></div>
+              <div id="map-selected"></div>
+              <div id="map-record-list" class="map-record-list"></div>
+            </div>
+            <div id="map-sheet-filters" class="map-sheet-pane" hidden>
+              <div class="map-sheet-tools"><strong class="map-sheet-pane-title">絞り込み</strong><button type="button" id="map-new-tag-group" class="quiet-button">＋ タググループ</button><button type="button" id="map-filter-done" class="primary-button map-sheet-done">一覧に戻る</button></div>
+              <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
+              <div id="map-filters" class="custom-filters map-filters"></div>
+              <button type="button" id="map-filter-clear" class="quiet-button map-filter-clear">絞り込みをすべて解除</button>
+              <div class="map-legend"><span id="genre-legend" class="genre-legend"></span></div>
+            </div>
+          </div>
+        </section>
       </section>
 
       <section id="book-view" class="view">

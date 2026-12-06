@@ -75,6 +75,7 @@
     document.addEventListener('scroll',e=>{if(e.target.classList?.contains('chip-row'))updateChipFade(e.target);},true);
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
+    initMapSheet();
     $('#place-search').onsubmit=searchPlace;
     $('#place-results').onclick=e=>{if(e.target.closest('[data-place-close]'))return closePlaceResults();const index=e.target.closest('[data-place-index]')?.dataset.placeIndex;if(index!=null&&placeCandidates[index])moveToPlace(placeCandidates[index]);};
     $('#sync-banner').onclick=e=>{if(e.target.closest('[data-sync-now]'))syncCommunity();};
@@ -82,7 +83,7 @@
     setInterval(()=>{if(!document.hidden&&['map-view','book-view'].includes(currentView))checkForSharedUpdates({force:true});},UPDATE_CHECK_INTERVAL);
     $('#filter-groups').onclick=e=>{if(e.target.closest('[data-delete-group]'))return handleGroupAction(e);const id=e.target.closest('[data-filter-group-toggle]')?.dataset.filterGroupToggle;if(!id)return;selectedFilterGroups.has(id)?selectedFilterGroups.delete(id):selectedFilterGroups.add(id);saveSelectedFilterGroups();renderMapFilters();renderMapPins();};
     for(const id of ['filter-groups','map-filters'])$(`#${id}`).addEventListener('wheel',e=>{const row=e.target.closest('.chip-row');if(!row||row.scrollWidth<=row.clientWidth||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;row.scrollLeft+=e.deltaY;e.preventDefault();},{passive:false});
-    $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);renderMapFilters();renderMapPins();if(b.dataset.filterKey==='share')renderSharingFilters(),renderBook();};
+    $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);afterFilterChange(b.dataset.filterKey);};
     $('#avatar-button').onclick=()=>$('#avatar-file').click();$('#avatar-file').onchange=chooseAvatar;
     $('#resend-avatar').onclick=async()=>{if(!communitySession||!profile?.avatar)return;try{const account=await uploadAvatar(profile.avatar);profile.avatarUrl=account.avatarUrl;profile.avatarUpdatedAt=account.avatarUpdatedAt;await dbSet('profile',profile);if(communitySession.communityMember)await refreshCommunityMembers();renderAvatarState();notify('アイコンを保存しました');}catch(error){notify(error.message||'アイコンを保存できませんでした');}};
     $('#save-profile').onclick=withButtonLoading('#save-profile','保存しています…',saveProfile);$('#new-tag-group').onclick=()=>editGroup();
@@ -386,7 +387,7 @@
   function renderCommunity(){const root=$('#community-members');renderCommunitySession();if(!communitySession){root.innerHTML='<p class="account-note">アカウントにログインしてください。</p>';return;}if(!communitySession.communityMember){root.innerHTML='<p class="account-note">参加前でも地図と図鑑を利用できます。</p>';return;}root.innerHTML=communityMembers.length?communityMembers.map(m=>`<article class="community-member"><button type="button" class="member-avatar" data-profile="${esc(m.accountId)}" aria-label="${esc(m.displayName||m.loginName)}のプロフィール">${m.avatarDataUrl?`<img src="${m.avatarDataUrl}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1).toUpperCase())}</button><div><strong>${esc(m.displayName||m.loginName)}</strong><small>アカウントID：${esc(m.accountId)}</small>${m.avatarUrl&&!m.avatarDataUrl?'<small>アイコンを読み込めませんでした</small>':''}<p>${esc(m.message||'ひとことはまだありません')}</p></div></article>`).join(''):'<p class="account-note">メンバー情報を読み込んでいます。更新を押してください。</p>';}
   function resizeAvatar(source){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(source),image=new Image();image.onload=()=>{const side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);URL.revokeObjectURL(url);canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('アイコンを処理できませんでした')),'image/jpeg',.82);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('アイコンを読み込めませんでした'));};image.src=url;});}
   async function uploadAvatar(source){if(!communitySession)throw new Error('アカウントにログインしてください');const blob=source instanceof Blob?source:await(await fetch(source)).blob();const compact=await resizeAvatar(blob),form=new FormData();form.append('avatar',compact,'avatar.jpg');const upload=await piFetch('/api/v1/account/me/avatar',{method:'PUT',body:form});const result=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(result.error||`アイコンの保存に失敗しました（${upload.status}）`);if(!result.account?.avatarUrl)throw new Error('サーバーがアイコンの保存を確認できませんでした');const response=await serverRequest('/api/v1/account/me/avatar-updated',{method:'POST'});return response.account;}
-  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
+  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;document.body.classList.toggle('map-mode',id==='map-view');placeSyncBanner(id);$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
   // 地図の絞り込み（Android版と同じ作り）：上の列で絞り込みの種類を選び、選んだ種類のタグの列だけを出す
   const FILTER_GROUPS_KEY='biodiary-map-filter-groups';
   const selectedFilterGroups=(()=>{try{const saved=JSON.parse(localStorage.getItem(FILTER_GROUPS_KEY)||'null');if(Array.isArray(saved))return new Set(saved.map(String));}catch{}return new Set(['season','time']);})();
@@ -440,24 +441,85 @@
     if(activeShareOwners.size&&(!o.isShared||!activeShareOwners.has(o.owner?.accountId)))activeShareOwners.clear();
     closeModal();renderSeasons();renderBuiltInFilters();renderCustomFilters();renderSharingFilters();
     switchView('map-view');renderMapPins();
-    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);});
+    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);selectMapRecord(o.id,{pan:'center'});});
   }
   const observationPhotos=o=>Array.isArray(o.photos)&&o.photos.length?o.photos.slice(0,4):[o.photo||null];
   const photoUrls=new WeakMap();
   function photoUrl(o){if(!(o.photo instanceof Blob))return '';let url=photoUrls.get(o.photo);if(!url){url=URL.createObjectURL(o.photo);photoUrls.set(o.photo,url);}return url;}
   function renderMapPins(){
     if(!mainMap)return;
-    pinLayer.clearLayers();
+    pinLayer.clearLayers();mapMarkers.clear();
     const matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o));
     list.forEach(o=>{
       const point=mapPoint(o),node=document.createElement('div');
       node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(o.category));
       node.innerHTML='<img alt="">'+avatarBadge(o);node.querySelector('img').src=photoUrl(o);
     const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
-      L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',()=>showObservation(o.id));
+      const marker=L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(o.id,{pan:'inside'});});
+      mapMarkers.set(o.id,marker);
     });
-    $('#map-summary').textContent=list.length+'件の観察記録'+(activeSeasons.size?' · '+[...activeSeasons].join('・')+'の記録':'')+(matched.length>list.length?' · 位置情報のない'+(matched.length-list.length)+'件は図鑑から確認できます':'');
+    if(selectedMapId&&!list.some(o=>o.id===selectedMapId))selectedMapId='';
+    highlightSelectedPin();renderMapSheet(matched,list);renderActiveFilters();
   }
+  // ---- 地図の下の一覧（スマホは下から引き出すシート、768px以上は左の一覧） ----
+  // 何も選んでいないときは新しい順、ピンを選んだらその記録から近い順に並べる。詳細はこれまでどおりダイアログで開く
+  const mapMarkers=new Map();
+  let selectedMapId='',mapSheetPane='records',mapListLimit=50;
+  const wideMapLayout=()=>window.matchMedia('(min-width:768px)').matches;
+  function setSheetState(state){const sheet=$('#map-sheet');if(!sheet)return;sheet.dataset.state=state;sheet.style.height='';$('#map-sheet-handle').setAttribute('aria-expanded',String(state==='half'));}
+  function showSheetPane(pane){mapSheetPane=pane;$('#map-sheet-records').hidden=pane!=='records';$('#map-sheet-filters').hidden=pane!=='filters';$('#map-filter-button').setAttribute('aria-pressed',String(pane==='filters'));$('#map-filter-button').classList.toggle('active',pane==='filters');$('#map-sheet-body').scrollTop=0;}
+  function distanceKm(a,b){const rad=Math.PI/180,dLat=(b.lat-a.lat)*rad,dLng=(b.lng-a.lng)*rad,h=Math.sin(dLat/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dLng/2)**2;return 12742*Math.asin(Math.min(1,Math.sqrt(h)));}
+  function distanceLabel(km){return km<1?Math.round(km*1000/10)*10+'m':km<10?km.toFixed(1)+'km':Math.round(km).toLocaleString('ja-JP')+'km';}
+  function mapRecordName(o){return String(o.name||'').trim()||'名前未入力';}
+  function mapRecordPlace(o){return o.locationPrivate?(o.prefecture?o.prefecture+'（場所の詳細は非公開）':'場所の詳細は非公開'):(o.place||'');}
+  function mapRecordOwner(o){if(!o.isShared||!o.owner?.accountId||o.owner.accountId===communitySession?.accountId)return '';const owner=ownerFor(o);return owner?.displayName||owner?.loginName||'共有者';}
+  function highlightSelectedPin(){mapMarkers.forEach((marker,id)=>{const on=id===selectedMapId;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
+  function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;const sheet=$('#map-sheet'),wide=wideMapLayout(),cover=sheet?(wide?[sheet.offsetLeft+sheet.offsetWidth+16,90]:[16,sheet.offsetHeight+20]):[16,16];
+    if(how==='center'){const zoom=Math.max(mainMap.getZoom(),12),target=mainMap.project([point.lat,point.lng],zoom).add(wide?[-cover[0]/2,0]:[0,cover[1]/2-40]);mainMap.setView(mainMap.unproject(target,zoom),zoom);}
+    else mainMap.panInside([point.lat,point.lng],{paddingTopLeft:wide?[cover[0],cover[1]]:[16,150],paddingBottomRight:wide?[16,16]:[16,cover[1]]});}
+  function selectMapRecord(id,{pan=''}={}){const o=observations.find(x=>x.id===id);if(!o)return;selectedMapId=id;mapListLimit=50;showSheetPane('records');setSheetState('half');highlightSelectedPin();renderMapSheet();$('#map-sheet-body').scrollTop=0;if(pan)requestAnimationFrame(()=>revealOnMap(o,pan));}
+  function clearMapSelection(){selectedMapId='';mapListLimit=50;highlightSelectedPin();renderMapSheet();}
+  function renderMapSheet(matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o))){
+    if(!$('#map-sheet'))return;
+    const selected=list.find(o=>o.id===selectedMapId),origin=selected&&mapPoint(selected);
+    let rows=list.filter(o=>o!==selected).map(o=>({o,km:origin?distanceKm(origin,mapPoint(o)):null}));
+    rows.sort((a,b)=>origin?a.km-b.km:new Date(b.o.date)-new Date(a.o.date));
+    $('#map-summary').textContent=list.length+'件の記録';
+    $('#map-sheet-sort').textContent=selected?'選んだ記録から近い順':'新しい順';
+    $('#map-sheet-note').textContent=matched.length>list.length?'位置情報のない'+(matched.length-list.length)+'件は図鑑から確認できます':'';
+    $('#map-selected').innerHTML=selected?`<article class="map-selected-card" style="--genre-color:${categoryColor(selected.category)}"><span class="map-selected-photo">${selected.photo?`<img src="${photoUrl(selected)}" alt="">`:'<span class="map-record-empty">🌿</span>'}</span><div class="map-selected-text"><strong>${esc(mapRecordName(selected))}</strong><small>${esc(selected.category||'')} · ${esc(seasonFor(selected.date).name)} · ${esc(localDateTime(selected.date))}</small>${mapRecordPlace(selected)?`<small>${esc(mapRecordPlace(selected))}</small>`:''}${mapRecordOwner(selected)?`<small>共有者：${esc(mapRecordOwner(selected))}</small>`:''}<div class="map-selected-actions"><button type="button" class="primary-button" data-map-detail="${esc(selected.id)}">詳細を見る</button><button type="button" class="quiet-button" data-map-clear>選択を解除</button></div></div></article><p class="map-list-label">${rows.length?'この記録から近い順':'ほかの記録はありません'}</p>`:'';
+    const shown=rows.slice(0,mapListLimit);
+    $('#map-record-list').innerHTML=(list.length?'':'<p class="map-list-empty">'+(observations.length?'条件に合う記録はありません。絞り込みを変えてみてください。':'まだ記録がありません。右下の「＋」から観察を記録できます。')+'</p>')+shown.map(({o,km})=>{const owner=mapRecordOwner(o),place=mapRecordPlace(o);return `<button type="button" class="map-record" data-map-record="${esc(o.id)}" style="--genre-color:${categoryColor(o.category)}"><span class="map-record-photo">${o.photo?`<img src="${photoUrl(o)}" alt="" loading="lazy">`:'<span class="map-record-empty">🌿</span>'}</span><span class="map-record-text"><strong>${esc(mapRecordName(o))}</strong><small>${esc(o.category||'')} · ${esc(localDateTime(o.date))}</small>${owner||place?`<small>${esc(owner?owner+(place?' · '+place:''):place)}</small>`:''}</span>${km!=null?`<span class="map-record-distance">${esc(distanceLabel(km))}</span>`:''}</button>`;}).join('')+(rows.length>shown.length?`<button type="button" class="quiet-button map-list-more" data-map-more>さらに表示（残り${rows.length-shown.length}件）</button>`:'');
+  }
+  // 地図の上：使っている絞り込みを「夏 ×」のように並べ、× で外せるようにする
+  function activeFilterItems(){return filterGroupDefinitions().filter(d=>filterGroupOn(d.key)).flatMap(d=>{const active=activeFilterValues(d.key);return d.values.filter(([value])=>active.has(value)).map(([value,label,color])=>({key:d.key,value,label:d.key==='season'?value:label,color}));});}
+  function renderActiveFilters(){const box=$('#active-filters');if(!box)return;const items=activeFilterItems();box.innerHTML=items.map(item=>`<button type="button" class="active-filter-chip" style="--tag-color:${esc(item.color)}" data-active-key="${esc(item.key)}" data-active-value="${esc(item.value)}" aria-label="${esc(item.label)}の絞り込みを外す">${esc(item.label)}<span aria-hidden="true">×</span></button>`).join('');box.hidden=!items.length;const count=$('#map-filter-count');count.textContent=String(items.length);count.hidden=!items.length;$('#map-filter-clear').hidden=!items.length;}
+  function afterFilterChange(key){renderMapFilters();renderMapPins();if(key==='share')renderSharingFilters(),renderBook();}
+  function clearAllMapFilters(){const keys=activeFilterItems();keys.forEach(item=>toggleFilterValue(item.key,item.value));renderMapFilters();renderMapPins();if(keys.some(item=>item.key==='share'))renderSharingFilters(),renderBook();}
+  // シートのつまみ：押すと開閉、上下に引っぱると途中で止めずに近い方へ寄せる
+  function initMapSheet(){
+    const sheet=$('#map-sheet'),handle=$('#map-sheet-handle');if(!sheet)return;
+    let drag=null;
+    handle.addEventListener('pointerdown',e=>{if(wideMapLayout()||e.button>0)return;drag={y:e.clientY,h:sheet.offsetHeight,moved:false,id:e.pointerId};sheet.classList.add('dragging');handle.setPointerCapture(e.pointerId);});
+    handle.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dy=drag.y-e.clientY;if(Math.abs(dy)>6)drag.moved=true;if(!drag.moved)return;const max=sheet.parentElement.clientHeight*0.82;sheet.style.height=Math.max(56,Math.min(max,drag.h+dy))+'px';});
+    const end=e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;sheet.classList.remove('dragging');if(!d.moved){sheet.style.height='';return;}const dy=d.y-e.clientY,state=Math.abs(dy)>40?(dy>0?'half':'collapsed'):sheet.dataset.state;setSheetState(state);handle.dataset.suppressClick='1';setTimeout(()=>delete handle.dataset.suppressClick,0);};
+    handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',end);
+    handle.addEventListener('click',()=>{if(handle.dataset.suppressClick||wideMapLayout())return;setSheetState(sheet.dataset.state==='half'?'collapsed':'half');});
+    handle.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();handle.click();});
+    $('#map-sheet-body').addEventListener('click',e=>{
+      const detail=e.target.closest('[data-map-detail]');if(detail)return showObservation(detail.dataset.mapDetail);
+      if(e.target.closest('[data-map-clear]'))return clearMapSelection();
+      if(e.target.closest('[data-map-more]')){mapListLimit+=50;return renderMapSheet();}
+      const record=e.target.closest('[data-map-record]');if(record)selectMapRecord(record.dataset.mapRecord,{pan:'center'});
+    });
+    $('#map-filter-button').onclick=()=>{if(mapSheetPane==='filters'&&(wideMapLayout()||sheet.dataset.state==='half')){showSheetPane('records');return;}showSheetPane('filters');setSheetState('half');};
+    $('#map-filter-done').onclick=()=>showSheetPane('records');
+    $('#map-filter-clear').onclick=clearAllMapFilters;
+    $('#active-filters').onclick=e=>{const chip=e.target.closest('[data-active-key]');if(!chip)return;toggleFilterValue(chip.dataset.activeKey,chip.dataset.activeValue);afterFilterChange(chip.dataset.activeKey);};
+    document.addEventListener('keydown',e=>{if(e.key!=='Escape'||currentView!=='map-view'||$('#modal-root')?.children.length||wideMapLayout())return;if(sheet.dataset.state==='half')setSheetState('collapsed');});
+  }
+  // 共有記録のお知らせは、地図では検索欄の下に浮かせて出す
+  function placeSyncBanner(view){const banner=$('#sync-banner');if(!banner)return;if(view==='map-view')$('#map-banner-slot').append(banner);else if(banner.parentElement!==$('main'))$('main').prepend(banner);}
   function isOwnObservation(o){const accountId=communitySession?.accountId;return !!accountId && (o.owner?.accountId||o.localAccountId)===accountId;}
   function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),cat=$('#book-category').value,sort=$('#book-sort').value;const groups=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!cat||o.category===cat)&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const name=(o.name||o.species||o.scientificName||'').trim();if(!name)return;if(!groups.has(name))groups.set(name,[]);groups.get(name).push(o);});const items=[...groups].map(([name,records])=>({name,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));$('#book-grid').innerHTML=items.length?items.map(({name,o})=>`<article class="creature-card" data-observation="${esc(o.id)}"><div class="creature-photo" style="--genre-color:${categoryColor(o.category)}">${o.photo?`<img alt="${esc(name)}" src="${photoUrl(o)}">`:'<div class="creature-empty">🌿</div>'}${avatarBadge(o)}${isOwnObservation(o)?`<button type="button" class="catalog-edit-shortcut" data-edit-observation="${esc(o.id)}" aria-label="${esc(name)}の記録を編集" title="編集">✎</button>`:''}</div><strong>${esc(name)}</strong></article>`).join(''):'<div class="empty-state">該当する観察記録はありません。</div>';$('#book-grid').onclick=e=>{const edit=e.target.closest('[data-edit-observation]');if(edit){const record=observations.find(o=>o.id===edit.dataset.editObservation);if(record&&isOwnObservation(record))openEditor(record);return;}const card=e.target.closest('[data-observation]');if(card)showObservation(card.dataset.observation);};}
   function renderAvatarState(){if(!profile)return;const own=communitySession?communityMembers.find(m=>m.accountId===communitySession.accountId):null;const image=own?.avatarDataUrl||profile.avatar;$('#avatar-button').innerHTML=image?`<img src="${image}" alt="プロフィールアイコン">`:'🌿';$('#avatar-sync-status').textContent=!communitySession?'ログイン後にアイコンを設定できます':own?.avatarDataUrl||profile.avatarUrl?'アイコンは保存されています':profile.avatar?'アイコンを保存しています':'アイコンは未設定です';$('#resend-avatar').hidden=!communitySession||!profile.avatar;}
@@ -943,11 +1005,11 @@
     profile=await dbGet('profile')||{name:'自然観察者',avatar:'',id:`BD-${newId().slice(0,8).toUpperCase()}`,message:'',registeredAt:Date.now()};
     await dbSet('profile',profile);await dbSet('groups',groups);
     renderSeasons();renderBuiltInFilters();renderCustomFilters();renderSharingFilters();renderAccount();renderCommunitySession();renderCommunity();renderBook();await renderSyncStatus();
-    mainMap=L.map('map',{zoomControl:false,scrollWheelZoom:true,tap:true}).setView([36.2,138.25],5.15);
+    mainMap=L.map('map',{zoomControl:false,attributionControl:false,scrollWheelZoom:true,tap:true}).setView([36.2,138.25],5.15);
     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(mainMap);
     tiles.on('tileload',()=>$('#map-loading').classList.add('hidden'));
     tiles.on('tileerror',()=>{const status=$('#map-loading');status.textContent='地図タイルを読み込めません。通信環境を確認して再試行してください。';status.classList.remove('hidden');});
-    pinLayer=L.layerGroup().addTo(mainMap);renderMapPins();
+    pinLayer=L.layerGroup().addTo(mainMap);mainMap.on('click',()=>{if(selectedMapId)clearMapSelection();setSheetState('collapsed');});renderMapPins();
     const resizeMap=()=>requestAnimationFrame(()=>mainMap.invalidateSize({pan:false}));
     window.addEventListener('resize',resizeMap);window.addEventListener('pageshow',resizeMap);
     window.addEventListener('orientationchange',()=>setTimeout(resizeMap,250));
