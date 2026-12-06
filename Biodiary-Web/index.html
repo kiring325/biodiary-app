@@ -26,6 +26,9 @@
         <div class="section-heading"><div><p class="eyebrow">MY NATURE ALBUM</p><h1>観察記録</h1></div><div class="button-row"><button id="bulk-share" class="secondary-button">まとめて共有</button><button id="add-observation" class="primary-button">＋ 記録する</button><button id="map-new-tag-group" class="secondary-button">＋ タググループ</button></div></div>
         <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
         <div id="map-filters" class="custom-filters map-filters"></div>
+        <form id="place-search" class="place-search" role="search" autocomplete="off"><input id="place-search-input" type="search" placeholder="地名で地図を移動（例：高尾山）" enterkeyhint="search" aria-label="地名で地図を移動"><button type="submit" id="place-search-button" class="secondary-button">検索</button></form>
+        <p id="place-search-message" class="place-search-message" role="status" aria-live="polite" hidden></p>
+        <div id="place-results" class="place-results" hidden></div>
         <div id="map-wrap"><div id="map" aria-label="観察記録の地図"></div><div id="map-loading" class="map-loading">地図を読み込んでいます…</div></div>
         <div id="map-summary" class="map-summary"></div>
         <div class="map-legend"><span id="genre-legend" class="genre-legend"></span><span class="attribution">© OpenStreetMap contributors</span></div>

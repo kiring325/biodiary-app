@@ -731,6 +731,14 @@ private fun NatureAlbumApp() {
                     Text("このグループにはまだタグがありません", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(start = 14.dp, bottom = 3.dp))
                 }
             }
+            PlaceSearchBar(
+                onSelect = { place ->
+                    observationMapCenter = GeoPoint(place.latitude, place.longitude)
+                    observationMapZoom = place.zoom
+                    observationMapFocusRequest += 1
+                },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+            )
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp)) {
                 OsmMap(
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
