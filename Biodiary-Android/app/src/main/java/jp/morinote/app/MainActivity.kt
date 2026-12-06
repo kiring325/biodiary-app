@@ -1067,6 +1067,9 @@ private fun NatureAlbumApp() {
         ReleaseHistoryDialog(onDismiss = { showReleaseHistory = false })
     }
 
+    // 公開サイトに新しい版のAPKがあれば知らせる
+    AppUpdatePrompt()
+
     LaunchedEffect(selectedTab, serverSession?.token, serverSession?.communityMember) {
         if (selectedTab !in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA) || serverSession?.communityMember != true) return@LaunchedEffect
         checkSharedUpdates(force = false)

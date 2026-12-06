@@ -238,6 +238,8 @@ const targets = [
   { file: 'Biodiary-Android/server/biodiary_api.py', regions: { 'prefectures': python.prefectures, 'categories': python.categories, 'species-relation': python.speciesRelations } },
   { file: 'Biodiary-Web/shared-definitions.js', whole: webDefinitions },
   { file: 'Biodiary-Web/release-history.json', whole: () => JSON.stringify(appReleases(), null, 2) + '\n' },
+  // Android版が新しい版を確かめるためのファイル（公開サイトの Biodiary-latest.apk と一緒に置く）
+  { file: 'Biodiary-Web/app-version.json', whole: () => JSON.stringify({ version: defs.version, versionCode: defs.versionCode, apk: 'Biodiary-latest.apk', changes: appReleases()[0]?.changes ?? [] }, null, 2) + '\n' },
   { file: 'CHANGELOG.md', whole: changelog },
 ];
 
