@@ -454,14 +454,16 @@ private fun NatureAlbumApp() {
         }
     }
 
-    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) photoToCrop = uri
-    }
-    // カメラで撮ったあとだけ、「インスタント投稿」と「詳しく記録する」を選べる
+    // 写真を撮ったか選んだあと、「インスタント投稿」と「詳しく記録する」を選べる
     var capturedPhoto by remember { mutableStateOf<Uri?>(null) }
     var instantSaving by remember { mutableStateOf(false) }
+    // 端末の写真を選んだときも、カメラで撮ったときと同じく「インスタント投稿」と「詳しく記録する」を選べる
+    var capturedFromGallery by remember { mutableStateOf(false) }
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { capturedFromGallery = true; capturedPhoto = uri }
+    }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        if (saved) capturedPhoto = cameraUri
+        if (saved) { capturedFromGallery = false; capturedPhoto = cameraUri }
     }
     // インスタント投稿：写真の位置情報、なければ現在地と、撮影日時だけで自分の記録として保存する（共有はしない）
     fun saveInstant(uri: Uri, point: GeoPoint, dateMillis: Long) {
@@ -1272,11 +1274,17 @@ private fun NatureAlbumApp() {
     capturedPhoto?.let { uri ->
         AlertDialog(
             onDismissRequest = { if (!instantSaving) capturedPhoto = null },
-            title = { Text("撮影した写真") },
+            title = { Text(if (capturedFromGallery) "選んだ写真" else "撮影した写真") },
             text = {
+                // 端末の写真に位置情報がないときは、インスタント投稿は現在地で保存すると先に知らせる
+                val missingLocation = remember(uri) { capturedFromGallery && readPhotoMetadata(context, uri).location == null }
                 Column {
                     Text("インスタント投稿：場所と日時だけで、自分の地図にすぐ保存します。名前やジャンルは、あとから「編集」で入力できます。")
                     Text("インスタント投稿のままでは共有できません。", color = CardText, modifier = Modifier.padding(top = 8.dp))
+                    if (missingLocation) Text(
+                        "この写真には位置情報がありません。インスタント投稿は現在地で保存します。別の場所で撮った写真なら「詳しく記録する」から地図で場所を選んでください。",
+                        color = Color.White, modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             },
             confirmButton = {
