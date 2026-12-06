@@ -199,7 +199,7 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
     OutlinedTextField(draft, colors = readableOutlinedTextFieldColors(), onValueChange = { if (it.length <= 1000) draft = it }, label = { Text(if (reply == null) "コメントを書く" else "返信を書く") },
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !busy, minLines = 2, maxLines = 6,
         supportingText = { Text("${draft.length}/1000") })
-    Button(onClick = {
+    Button(colors = readableButtonColors(), onClick = {
         if (busy) return@Button
         scope.launch {
             busy = true; error = ""

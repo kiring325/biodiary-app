@@ -88,7 +88,7 @@ internal fun PhotoCropDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!circularFrame) TextButton(colors = readableTextButtonColors(), onClick = onUseOriginal, enabled = !saving) { Text("そのまま使う") }
-                Button(
+                Button(colors = readableButtonColors(), 
                     onClick = {
                         val source = bitmap ?: return@Button
                         val bounds = cropView?.cropBounds() ?: return@Button
