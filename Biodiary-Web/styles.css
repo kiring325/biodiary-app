@@ -262,3 +262,7 @@ body.map-mode{overflow:hidden}
 .instant-status .button-row button{flex:1 1 auto}
 .instant-note{margin:4px 0 8px;padding:8px 10px;border-radius:10px;background:#323a16;border:1px solid #d9d91766;font-size:12px}
 .instant-badge{color:var(--gold)!important}
+/* 端末に保存した記録についての案内 */
+.storage-note{font-size:12px;line-height:1.65;color:#fff}
+.storage-status{margin:4px 0 10px;padding:9px 11px;border:1px solid var(--gold);border-radius:10px;background:#323a16;font-size:12px;line-height:1.6;color:#fff}
+.storage-status[hidden]{display:none}
