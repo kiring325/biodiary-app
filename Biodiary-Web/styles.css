@@ -128,21 +128,23 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .custom-filter-row{align-items:flex-start}
 .custom-filter-row>span{padding-top:7px}
 .custom-filter-row .group-filter-actions{align-self:center}
-/* 地図の絞り込み（Android版と同じ作り）：上の列で種類を選び、選んだ種類のタグ列だけを出す */
-.filter-group-row{align-items:center;gap:7px;margin:2px 0 8px;padding:2px 0}
+/* 地図の絞り込み（Android版と同じ作り）：上の列で種類を選び、選んだ種類のタグ列だけを出す。
+   色・太さ・角の丸みは Android版（Material 3 の FilterChip）にそろえる */
+.filter-group-row{align-items:center;gap:7px;margin:2px 0 6px;padding:2px 0}
+.map-filters .chip-row{-webkit-mask-image:none!important;mask-image:none!important}
 .filter-group-item{display:inline-flex;align-items:center;flex:0 0 auto}
-.filter-group-chip{min-height:32px;padding:0 13px;border:1px solid #ffffff80;border-radius:8px;background:transparent;color:#fff;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
-.filter-group-chip:hover{background:#ffffff14}
-.filter-group-chip.active{background:var(--gold);border-color:var(--gold);color:#21240e;font-weight:700}
-.filter-group-delete{min-width:28px;min-height:32px;padding:0 6px;border:0;background:transparent;color:#fff;font-size:15px;cursor:pointer}
-.filter-group-delete:hover{color:var(--gold)}
+.filter-group-chip{min-height:32px;padding:0 16px;border:1px solid #cac4d0;border-radius:8px;background:transparent;color:#fff;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer}
+.filter-group-chip.active{background:#e8def8;border-color:#e8def8;color:#1d192b}
+.filter-group-delete{min-width:40px;min-height:40px;padding:0 8px;border:0;border-radius:20px;background:transparent;color:#fff;font-size:14px;cursor:pointer}
+.filter-group-delete:hover{background:#ffffff14}
 .map-filters{margin:0 0 6px}
-.map-filter-row{align-items:center;padding:1px 0}
-.map-filter-row>span{flex:0 0 4.6em;width:4.6em;padding-top:0;font-size:11px;font-weight:600;color:#fff}
-.map-filter-chip{--tag-color:#888;min-height:32px;padding:0 12px;border:1px solid color-mix(in srgb,var(--tag-color) 55%,transparent);border-radius:8px;background:transparent;color:#fff;font-size:12px}
-.map-filter-chip:hover{background:color-mix(in srgb,var(--tag-color) 12%,transparent)}
-.map-filter-row .map-filter-chip.active{background:color-mix(in srgb,var(--tag-color) 42%,transparent);border-color:var(--tag-color);color:#fff;font-weight:700}
-.filter-empty{margin:0;padding:7px 0;color:#fff;font-size:11px}
-.filter-tag-manage{flex:0 0 auto;min-height:30px;padding:0 9px;white-space:nowrap;font-size:11px}
-.filter-group-chip:focus-visible,.filter-group-delete:focus-visible,.map-filter-chip:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
-.map-filter-chip.active::before{content:"✓ "}
+.map-filter-row{align-items:center;gap:4px;padding:1px 0}
+.map-filter-row>span{flex:0 0 auto;width:auto;max-width:6em;padding:0 4px 0 2px;font-size:11px;font-weight:500;color:#fff}
+.map-filter-row>.chip-row{flex:1 1 0;gap:6px}
+.map-filter-chip{--tag-tint:color-mix(in srgb,var(--tag-color,#888) 85%,#000);min-height:32px;padding:0 16px;border:1px solid color-mix(in srgb,var(--tag-tint) 35%,transparent);border-radius:8px;background:transparent;color:#fff;font-size:14px;font-weight:500}
+.map-filter-row .map-filter-chip.active{background:color-mix(in srgb,var(--tag-tint) 20%,transparent);border-color:color-mix(in srgb,var(--tag-tint) 80%,transparent);color:#fff;font-weight:500}
+.filter-empty{margin:0;padding:3px 0;color:#fff;font-size:11px}
+.filter-tag-manage{flex:0 0 auto;min-height:40px;padding:0 12px;border:0;border-radius:20px;background:transparent;color:#fff;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer}
+.filter-tag-manage:hover{background:#ffffff14}
+.map-filter-empty-row{display:block;padding:0 0 3px 2px}
+.filter-group-chip:focus-visible,.filter-group-delete:focus-visible,.map-filter-chip:focus-visible,.filter-tag-manage:focus-visible{outline:2px solid #d9d917;outline-offset:2px}

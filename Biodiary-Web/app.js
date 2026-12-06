@@ -73,6 +73,7 @@
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
     $('#filter-groups').onclick=e=>{if(e.target.closest('[data-delete-group]'))return handleGroupAction(e);const id=e.target.closest('[data-filter-group-toggle]')?.dataset.filterGroupToggle;if(!id)return;selectedFilterGroups.has(id)?selectedFilterGroups.delete(id):selectedFilterGroups.add(id);saveSelectedFilterGroups();renderMapFilters();renderMapPins();};
+    for(const id of ['filter-groups','map-filters'])$(`#${id}`).addEventListener('wheel',e=>{const row=e.target.closest('.chip-row');if(!row||row.scrollWidth<=row.clientWidth||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;row.scrollLeft+=e.deltaY;e.preventDefault();},{passive:false});
     $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);renderMapFilters();renderMapPins();if(b.dataset.filterKey==='share')renderSharingFilters(),renderBook();};
     $('#avatar-button').onclick=()=>$('#avatar-file').click();$('#avatar-file').onchange=chooseAvatar;
     $('#resend-avatar').onclick=async()=>{if(!communitySession||!profile?.avatar)return;try{const account=await uploadAvatar(profile.avatar);profile.avatarUrl=account.avatarUrl;profile.avatarUpdatedAt=account.avatarUpdatedAt;await dbSet('profile',profile);if(communitySession.communityMember)await refreshCommunityMembers();renderAvatarState();notify('アイコンを保存しました');}catch(error){notify(error.message||'アイコンを保存できませんでした');}};
@@ -327,7 +328,7 @@
     return [
       {key:'season',name:'季節',values:SEASONS.map(s=>[s.name,`${s.name} ${seasonRange(s)}`,s.color])},
       {key:'year',name:'撮影年',values:years.map(v=>[String(v),`${v}年`,'#6D9FBF'])},
-      {key:'category',name:'ジャンル',values:CATEGORIES.filter(c=>categories.has(c)).map(c=>[c,c,categoryColor(c)])},
+      {key:'category',name:'ジャンル',values:CATEGORIES.filter(c=>categories.has(c)).map(c=>[c,c,(CATEGORY_BY_NAME.get(c)||FALLBACK_CATEGORY).color])},
       {key:'month',name:'月',values:months.map(v=>[String(v),`${v}月`,'#81947E'])},
       {key:'time',name:'時間帯',values:SHARED.timeBands.map(t=>[t.label,t.label,t.color])},
       {key:'likes',name:'いいね',values:[['mine','自分がいいねした投稿','#D9D917']]},
@@ -346,12 +347,12 @@
   function renderMapFilters(){
     const bar=$('#filter-groups'),panel=$('#map-filters');if(!bar||!panel)return;
     const defs=filterGroupDefinitions(),scroll=bar.scrollLeft;
-    bar.innerHTML=defs.map(d=>{const on=filterGroupOn(d.key);return `<span class="filter-group-item"><button type="button" class="filter-group-chip ${on?'active':''}" data-filter-group-toggle="${esc(d.key)}" aria-pressed="${on}">${on?'✓ ':''}${esc(d.name)}</button>${d.group?`<button type="button" class="filter-group-delete" data-delete-group="${esc(d.group.id)}" aria-label="${esc(d.group.name)}を削除">×</button>`:''}</span>`;}).join('');
+    bar.innerHTML=defs.map(d=>{const on=filterGroupOn(d.key);return `<span class="filter-group-item"><button type="button" class="filter-group-chip ${on?'active':''}" data-filter-group-toggle="${esc(d.key)}" aria-pressed="${on}">${esc(d.name)}</button>${d.group?`<button type="button" class="filter-group-delete" data-delete-group="${esc(d.group.id)}" aria-label="${esc(d.group.name)}を削除">×</button>`:''}</span>`;}).join('');
     bar.scrollLeft=scroll;
-    panel.innerHTML=defs.filter(d=>filterGroupOn(d.key)).map(d=>{const active=activeFilterValues(d.key),open=expandedFilterRows.has(d.key);
-      const chips=d.values.length?`<div class="chip-row ${open?'expanded':''}" data-row-key="${esc(d.key)}">${d.values.map(([value,label,color])=>`<button type="button" class="filter-chip map-filter-chip ${active.has(value)?'active':''}" style="--tag-color:${esc(color)}" data-filter-key="${esc(d.key)}" data-filter-value="${esc(value)}" aria-pressed="${active.has(value)}">${esc(label)}</button>`).join('')}</div><button type="button" class="row-toggle" data-row-toggle="${esc(d.key)}" aria-expanded="${open}" hidden>${open?'閉じる':'すべて表示'}</button>`
-        :`<p class="filter-empty">${d.group?'このグループにはまだタグがありません':'選べる項目がまだありません'}</p>`;
-      return `<div class="custom-filter-row map-filter-row"><span>${esc(d.name)}</span>${chips}${d.group?`<button type="button" class="quiet-button filter-tag-manage" data-edit-group="${esc(d.group.id)}" aria-label="${esc(d.group.name)}のタグ管理">タグ管理</button>`:''}</div>`;}).join('');
+    panel.innerHTML=defs.filter(d=>filterGroupOn(d.key)).map(d=>{const active=activeFilterValues(d.key);
+      const chips=`<div class="chip-row">${d.values.map(([value,label,color])=>`<button type="button" class="filter-chip map-filter-chip ${active.has(value)?'active':''}" style="--tag-color:${esc(color)}" data-filter-key="${esc(d.key)}" data-filter-value="${esc(value)}" aria-pressed="${active.has(value)}">${esc(label)}</button>`).join('')}</div>`;
+      const row=`<div class="custom-filter-row map-filter-row"><span>${esc(d.name)}</span>${chips}${d.group?`<button type="button" class="filter-tag-manage" data-edit-group="${esc(d.group.id)}" aria-label="${esc(d.group.name)}のタグ管理">タグ管理</button>`:''}</div>`;
+      return row+(d.group&&!d.values.length?'<p class="filter-empty map-filter-empty-row">このグループにはまだタグがありません</p>':'');}).join('');
     requestAnimationFrame(()=>$$('.chip-row').forEach(updateChipFade));
   }
   function renderSeasons(){renderMapFilters();}
