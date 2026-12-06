@@ -1335,10 +1335,10 @@ private fun ObservationDetailDialog(
                 ObservationComments(observation, session, members, onProfileClick)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる", color = Color.White) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる", color = CardText) } },
         dismissButton = {
             if (ownAccountId.isNotBlank() && observation.ownerAccountId.ifBlank { observation.localAccountId } == ownAccountId) {
-                TextButton(onClick = { onEditRelated(observation) }) { Text("編集", color = CardText) }
+                TextButton(onClick = { onEditRelated(observation) }) { Text("編集", color = Color.White) }
             }
         },
     )
