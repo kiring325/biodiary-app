@@ -23,11 +23,8 @@
     <main>
       <section id="map-view" class="view active">
         <div class="section-heading"><div><p class="eyebrow">MY NATURE ALBUM</p><h1>観察記録</h1></div><div class="button-row"><button id="bulk-share" class="secondary-button">まとめて共有</button><button id="add-observation" class="primary-button">＋ 記録する</button><button id="map-new-tag-group" class="secondary-button">＋ タググループ</button></div></div>
-        <div class="map-tools"><div class="custom-filter-row season-filter-row"><span>季節</span><div id="season-filters" class="chip-row" aria-label="季節フィルター"></div></div></div>
-        <div id="builtin-filters" class="custom-filters"></div>
-        <div id="custom-filters" class="custom-filters filter-extra"></div>
-        <div id="share-filters" class="custom-filters filter-extra"></div>
-        <button type="button" id="filter-toggle" class="filter-toggle" aria-expanded="false" aria-controls="builtin-filters custom-filters share-filters"></button>
+        <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
+        <div id="map-filters" class="custom-filters map-filters"></div>
         <div id="map-wrap"><div id="map" aria-label="観察記録の地図"></div><div id="map-loading" class="map-loading">地図を読み込んでいます…</div></div>
         <div id="map-summary" class="map-summary"></div>
         <div class="map-legend"><span id="genre-legend" class="genre-legend"></span><span class="attribution">© OpenStreetMap contributors</span></div>

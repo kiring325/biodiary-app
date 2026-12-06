@@ -90,14 +90,8 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .custom-filter-row>span{flex:0 0 4.6em;width:4.6em;font-size:13px;font-weight:700;line-height:1.3;white-space:normal;overflow-wrap:anywhere;color:#f1f5ea}
 @media(max-width:700px){#map-view .section-heading>.button-row{flex:1 1 100%;max-width:none}#map-view .section-heading>.button-row button{min-height:40px}}
 /* 地図の絞り込み：最初は季節とジャンルだけ。行の間隔はすべて同じにする */
-.map-tools{margin:2px 0 5px}
 #map-view .custom-filters{margin:0 0 5px}
 #map-view .custom-filters:empty{display:none}
-#map-view:not(.filters-expanded) .filter-extra{display:none}
-.filter-toggle{display:inline-flex;align-items:center;min-height:34px;margin:4px 0 14px;padding:0 14px;border:1px dashed #ffffff55;border-radius:999px;background:transparent;color:#e5eadb;font-size:12px;font-weight:650;cursor:pointer}
-.filter-toggle:hover{background:#ffffff12}
-.filter-toggle.has-active{border-style:solid;border-color:var(--gold);color:var(--gold)}
-.filter-toggle:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
 /* 横にスクロールできる列：続きがある側をぼかす */
 .chip-row.fade-right{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
 .chip-row.fade-left{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
@@ -134,3 +128,21 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .custom-filter-row{align-items:flex-start}
 .custom-filter-row>span{padding-top:7px}
 .custom-filter-row .group-filter-actions{align-self:center}
+/* 地図の絞り込み（Android版と同じ作り）：上の列で種類を選び、選んだ種類のタグ列だけを出す */
+.filter-group-row{align-items:center;gap:7px;margin:2px 0 8px;padding:2px 0}
+.filter-group-item{display:inline-flex;align-items:center;flex:0 0 auto}
+.filter-group-chip{min-height:32px;padding:0 13px;border:1px solid #ffffff80;border-radius:8px;background:transparent;color:#fff;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
+.filter-group-chip:hover{background:#ffffff14}
+.filter-group-chip.active{background:var(--gold);border-color:var(--gold);color:#21240e;font-weight:700}
+.filter-group-delete{min-width:28px;min-height:32px;padding:0 6px;border:0;background:transparent;color:#fff;font-size:15px;cursor:pointer}
+.filter-group-delete:hover{color:var(--gold)}
+.map-filters{margin:0 0 6px}
+.map-filter-row{align-items:center;padding:1px 0}
+.map-filter-row>span{flex:0 0 4.6em;width:4.6em;padding-top:0;font-size:11px;font-weight:600;color:#fff}
+.map-filter-chip{--tag-color:#888;min-height:32px;padding:0 12px;border:1px solid color-mix(in srgb,var(--tag-color) 55%,transparent);border-radius:8px;background:transparent;color:#fff;font-size:12px}
+.map-filter-chip:hover{background:color-mix(in srgb,var(--tag-color) 12%,transparent)}
+.map-filter-row .map-filter-chip.active{background:color-mix(in srgb,var(--tag-color) 42%,transparent);border-color:var(--tag-color);color:#fff;font-weight:700}
+.filter-empty{margin:0;padding:7px 0;color:#fff;font-size:11px}
+.filter-tag-manage{flex:0 0 auto;min-height:30px;padding:0 9px;white-space:nowrap;font-size:11px}
+.filter-group-chip:focus-visible,.filter-group-delete:focus-visible,.map-filter-chip:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
+.map-filter-chip.active::before{content:"✓ "}
