@@ -44,8 +44,8 @@ internal enum class MapSheetPane { RECORDS, FILTERS }
 // 地図の上に重なっている部品の大きさ（dp）。拡大ボタンや帰属表示をずらし、選んだ記録を見えている範囲に出すのに使う
 internal data class MapInsets(val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f, val left: Float = 0f)
 
-// 地図をその記録の場所へ動かす頼み。center=true は見えている範囲の真ん中へ、false ははみ出しているときだけ動かす
-internal data class MapReveal(val latitude: Double, val longitude: Double, val center: Boolean, val seq: Long = System.nanoTime())
+// 地図をその記録の場所へ動かす頼み。写真ピンを見えている範囲の真ん中に出す。zoomIn=true は少なくとも12まで拡大する
+internal data class MapReveal(val latitude: Double, val longitude: Double, val zoomIn: Boolean, val seq: Long = System.nanoTime())
 
 // 2点の距離（km）
 internal fun distanceKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

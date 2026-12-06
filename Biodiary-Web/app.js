@@ -441,7 +441,7 @@
     if(activeShareOwners.size&&(!o.isShared||!activeShareOwners.has(o.owner?.accountId)))activeShareOwners.clear();
     closeModal();renderSeasons();renderBuiltInFilters();renderCustomFilters();renderSharingFilters();
     switchView('map-view');renderMapPins();
-    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);selectMapRecord(o.id,{pan:'center'});});
+    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);selectMapRecord(o.id,{pan:'focus'});});
   }
   const observationPhotos=o=>Array.isArray(o.photos)&&o.photos.length?o.photos.slice(0,4):[o.photo||null];
   const photoUrls=new WeakMap();
@@ -455,7 +455,7 @@
       node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(o.category));
       node.innerHTML='<img alt="">'+avatarBadge(o);node.querySelector('img').src=photoUrl(o);
     const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
-      const marker=L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(o.id,{pan:'inside'});});
+      const marker=L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(o.id,{pan:'center'});});
       mapMarkers.set(o.id,marker);
     });
     if(selectedMapId&&!list.some(o=>o.id===selectedMapId))selectedMapId='';
@@ -474,9 +474,16 @@
   function mapRecordPlace(o){return o.locationPrivate?(o.prefecture?o.prefecture+'（場所の詳細は非公開）':'場所の詳細は非公開'):(o.place||'');}
   function mapRecordOwner(o){if(!o.isShared||!o.owner?.accountId||o.owner.accountId===communitySession?.accountId)return '';const owner=ownerFor(o);return owner?.displayName||owner?.loginName||'共有者';}
   function highlightSelectedPin(){mapMarkers.forEach((marker,id)=>{const on=id===selectedMapId;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
-  function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;const sheet=$('#map-sheet'),wide=wideMapLayout(),cover=sheet?(wide?[sheet.offsetLeft+sheet.offsetWidth+16,90]:[16,sheet.offsetHeight+20]):[16,16];
-    if(how==='center'){const zoom=Math.max(mainMap.getZoom(),12),target=mainMap.project([point.lat,point.lng],zoom).add(wide?[-cover[0]/2,0]:[0,cover[1]/2-40]);mainMap.setView(mainMap.unproject(target,zoom),zoom);}
-    else mainMap.panInside([point.lat,point.lng],{paddingTopLeft:wide?[cover[0],cover[1]]:[16,150],paddingBottomRight:wide?[16,16]:[16,cover[1]]});}
+  // 選んだ記録の写真ピンを、地図の見えている範囲（上の検索欄と一覧のシートを除いた部分）の真ん中に出す。
+  // how='center' は拡大率をそのまま、'focus' は少なくとも12まで拡大する（一覧や図鑑から選んだとき）
+  function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;
+    const sheet=$('#map-sheet'),wide=wideMapLayout(),size=mainMap.getSize(),top=($('.map-overlay')?.offsetHeight||0)+10;
+    const left=wide&&sheet?sheet.offsetLeft+sheet.offsetWidth:0,bottom=!wide&&sheet?(sheet.dataset.state==='half'?sheet.parentElement.clientHeight*0.52:64):0;
+    const zoom=how==='focus'?Math.max(mainMap.getZoom(),12):mainMap.getZoom();
+    // ピンは場所の点から右上に写真が出るので、写真の真ん中（右に26px・上に26px）を基準にする
+    const photo=mainMap.project([point.lat,point.lng],zoom).add([26,-26]);
+    const visibleCenter=L.point((left+size.x)/2,(top+size.y-bottom)/2);
+    mainMap.setView(mainMap.unproject(photo.add(size.divideBy(2)).subtract(visibleCenter),zoom),zoom);}
   function selectMapRecord(id,{pan=''}={}){const o=observations.find(x=>x.id===id);if(!o)return;selectedMapId=id;mapListLimit=50;showSheetPane('records');setSheetState('half');highlightSelectedPin();renderMapSheet();$('#map-sheet-body').scrollTop=0;if(pan)requestAnimationFrame(()=>revealOnMap(o,pan));}
   function clearMapSelection(){selectedMapId='';mapListLimit=50;highlightSelectedPin();renderMapSheet();}
   function renderMapSheet(matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o))){
@@ -510,7 +517,7 @@
       const detail=e.target.closest('[data-map-detail]');if(detail)return showObservation(detail.dataset.mapDetail);
       if(e.target.closest('[data-map-clear]'))return clearMapSelection();
       if(e.target.closest('[data-map-more]')){mapListLimit+=50;return renderMapSheet();}
-      const record=e.target.closest('[data-map-record]');if(record)selectMapRecord(record.dataset.mapRecord,{pan:'center'});
+      const record=e.target.closest('[data-map-record]');if(record)selectMapRecord(record.dataset.mapRecord,{pan:'focus'});
     });
     $('#map-filter-button').onclick=()=>{if(mapSheetPane==='filters'&&(wideMapLayout()||sheet.dataset.state==='half')){showSheetPane('records');return;}showSheetPane('filters');setSheetState('half');};
     $('#map-filter-done').onclick=()=>showSheetPane('records');

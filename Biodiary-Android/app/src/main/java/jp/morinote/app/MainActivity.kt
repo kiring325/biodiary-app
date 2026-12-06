@@ -724,7 +724,7 @@ private fun NatureAlbumApp() {
                     onMapTap = { selectedId = null; mapSheetExpanded = false },
                     onPinTap = { id ->
                         selectedId = id; mapSheetPane = MapSheetPane.RECORDS; mapSheetExpanded = true
-                        accountObservations.firstOrNull { it.id == id }?.mapPoint()?.let { mapRevealRequest = MapReveal(it.latitude, it.longitude, center = false) }
+                        accountObservations.firstOrNull { it.id == id }?.mapPoint()?.let { mapRevealRequest = MapReveal(it.latitude, it.longitude, zoomIn = false) }
                     },
                     onPinOwnerTap = { id -> accountObservations.firstOrNull { it.id == id }?.ownerAccountId?.takeIf { it.isNotBlank() }?.let { profileId = it } },
                     selectedPinId = selectedRecord?.id,
@@ -1034,7 +1034,7 @@ private fun NatureAlbumApp() {
                                         ) {
                                             selectedId = item.id
                                             val point = item.mapPoint()
-                                            mapRevealRequest = MapReveal(point.latitude, point.longitude, center = true)
+                                            mapRevealRequest = MapReveal(point.latitude, point.longitude, zoomIn = true)
                                         }
                                     }
                                     if (listRows.size > mapListLimit) item(key = "more") {
@@ -1163,7 +1163,7 @@ private fun NatureAlbumApp() {
                     selectedId = observation.id
                     mapSheetPane = MapSheetPane.RECORDS
                     mapSheetExpanded = true
-                    mapRevealRequest = MapReveal(point.latitude, point.longitude, center = true)
+                    mapRevealRequest = MapReveal(point.latitude, point.longitude, zoomIn = true)
                     detailId = null
                     selectedTab = MainTab.MAP
                 },
@@ -2767,7 +2767,7 @@ private fun OsmMap(
     LaunchedEffect(webView, mapReady, revealRequest) {
         val request = revealRequest
         if (mapReady && request != null) webView.evaluateJavascript(
-            "window.moriReveal && window.moriReveal(${request.latitude},${request.longitude},${request.center});", null)
+            "window.moriReveal && window.moriReveal(${request.latitude},${request.longitude},${request.zoomIn});", null)
     }
     AndroidView(factory = { webView }, modifier = modifier)
 }

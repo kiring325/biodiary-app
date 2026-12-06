@@ -93,16 +93,14 @@
         insets = { top, right, bottom, left };
         for (const [key, value] of Object.entries(insets)) mapRoot.style.setProperty('--inset-' + key, value + 'px');
       };
-      // center=true：見えている範囲の真ん中へ移す（少なくとも12まで拡大）。false：はみ出しているときだけ動かす
-      window.moriReveal = (lat, lng, center) => {
-        if (center) {
-          const zoom = Math.max(map.getZoom(), 12), size = map.getSize();
-          const shiftX = (insets.left - insets.right) / 2, shiftY = (insets.top - insets.bottom) / 2;
-          const point = map.project([lat, lng], zoom).subtract([shiftX, shiftY]);
-          map.setView(map.unproject(point, zoom), zoom);
-        } else {
-          map.panInside([lat, lng], { paddingTopLeft: [insets.left + 16, insets.top + 16], paddingBottomRight: [insets.right + 16, insets.bottom + 16] });
-        }
+      // 選んだ記録の写真ピンを、見えている範囲（重なっている部品を除いた部分）の真ん中に出す。
+      // zoomIn=true のとき（一覧や図鑑から選んだとき）は、少なくとも12まで拡大する
+      window.moriReveal = (lat, lng, zoomIn) => {
+        const zoom = zoomIn ? Math.max(map.getZoom(), 12) : map.getZoom(), size = map.getSize();
+        // ピンは場所の点から右上に写真が出るので、写真の真ん中（右に27px・上に27px）を基準にする
+        const photo = map.project([lat, lng], zoom).add([27, -27]);
+        const visibleCenter = L.point((insets.left + size.x - insets.right) / 2, (insets.top + size.y - insets.bottom) / 2);
+        map.setView(map.unproject(photo.add(size.divideBy(2)).subtract(visibleCenter), zoom), zoom);
       };
       const markers = new Map();
       let selectedPin = '';
