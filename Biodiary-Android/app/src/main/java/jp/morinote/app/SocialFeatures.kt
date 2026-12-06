@@ -210,7 +210,7 @@ internal fun ObservationComments(observation: Observation, session: BiodiarySess
                 }.onFailure { error = it.message ?: "コメントを送信できませんでした" }
             busy = false
         }
-    }, enabled = !busy && draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "処理中…" else "送信") }
+    }, enabled = !busy && draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { LoadingLabel("送信", busy, "送信しています…") }
     editTarget?.let { target ->
         AlertDialog(onDismissRequest = {}, title = { Text("コメントを編集") },
             text = {

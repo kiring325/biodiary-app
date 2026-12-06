@@ -148,3 +148,8 @@ button.owner-avatar,button.member-avatar{padding:0;line-height:1;flex-shrink:0;c
 .filter-tag-manage:hover{background:#ffffff14}
 .map-filter-empty-row{display:block;padding:0 0 3px 2px}
 .filter-group-chip:focus-visible,.filter-group-delete:focus-visible,.map-filter-chip:focus-visible,.filter-tag-manage:focus-visible{outline:2px solid #d9d917;outline-offset:2px}
+/* 通信中のボタン：薄くせず、回るマークを出す */
+button.is-loading,button.is-loading:disabled{opacity:1;cursor:progress}
+button.is-loading::before{content:"";display:inline-block;flex:0 0 auto;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:button-spin .8s linear infinite}
+@keyframes button-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){button.is-loading::before{animation-duration:2.4s}}

@@ -101,7 +101,7 @@ internal fun PhotoCropDialog(
                         }
                     },
                     enabled = bitmap != null && !saving,
-                ) { Text(if (saving) "作成中…" else if (circularFrame) "この範囲で保存" else "切り抜いて使う") }
+                ) { LoadingLabel(if (circularFrame) "この範囲で保存" else "切り抜いて使う", saving, "作成中…") }
             }
         },
         dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss, enabled = !saving) { Text("キャンセル") } },

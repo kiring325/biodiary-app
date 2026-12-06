@@ -1169,7 +1169,7 @@ private fun NatureAlbumApp() {
                             sharingMessage = "${success}件をコミュニティに共有しました"
                         } else bulkShareStatus = "${success}件共有しました。失敗した${failures.size}件は選択を残しています。\n" + failures.joinToString("\n")
                     }
-                }) { Text("${bulkShareSelection.size}件を共有") }
+                }) { LoadingLabel("${bulkShareSelection.size}件を共有", bulkShareBusy, "共有しています…") }
             },
             dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !bulkShareBusy, onClick = { showBulkShare = false }) {
                 Text("閉じる", color = Color.White)
@@ -1474,6 +1474,7 @@ private fun CommunityScreen(
     val syncPreferences = remember { context.getSharedPreferences("biodiary_observation_sync", Context.MODE_PRIVATE) }
     var status by remember(session?.accountId) { mutableStateOf(syncPreferences.getString("status_${session?.accountId}", "").orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    var busyAction by remember { mutableStateOf("") }
     var communityName by remember(session?.accountId) { mutableStateOf("コミュニティ") }
     var communityNameDraft by remember(session?.accountId) { mutableStateOf("") }
     var isCommunityAdmin by remember(session?.accountId) { mutableStateOf(false) }
@@ -1499,7 +1500,7 @@ private fun CommunityScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp), label = { Text("コミュニティの招待コード") },
                 singleLine = true)
             Button(colors = readableButtonColors(), enabled = !busy && inviteCode.isNotBlank(), onClick = {
-                busy = true
+                busy = true; busyAction = "join"
                 scope.launch {
                     runCatching { BiodiaryApi.joinCommunity(session, inviteCode) }
                         .onSuccess {
@@ -1512,7 +1513,7 @@ private fun CommunityScreen(
                         }.onFailure { status = it.message ?: "参加できませんでした" }
                     busy = false
                 }
-            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("参加する") }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("参加する", busy && busyAction == "join", "参加しています…") }
         } else {
             Text(communityName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
             if (isCommunityAdmin) {
@@ -1520,7 +1521,7 @@ private fun CommunityScreen(
                 TextField(colors = readableTextFieldColors(), value = communityNameDraft, onValueChange = { communityNameDraft = it },
                     label = { Text("コミュニティ名") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !busy && communityNameDraft.trim().length in 1..60, onClick = {
-                    busy = true
+                    busy = true; busyAction = "rename"
                     scope.launch {
                         runCatching { BiodiaryApi.renameCommunity(session, communityNameDraft) }
                             .onSuccess { settings ->
@@ -1530,10 +1531,10 @@ private fun CommunityScreen(
                             }.onFailure { status = it.message ?: "変更できませんでした" }
                         busy = false
                     }
-                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("コミュニティ名を変更") }
+                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("コミュニティ名を変更", busy && busyAction == "rename", "変更しています…") }
             }
             Button(colors = readableButtonColors(), enabled = !busy, onClick = {
-                busy = true
+                busy = true; busyAction = "sync"
                 scope.launch {
                     status = "新しい共有記録を確認しています…"
                     runCatching { onSync() }
@@ -1548,7 +1549,7 @@ private fun CommunityScreen(
                         }
                     busy = false
                 }
-            }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("共有記録を同期") }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { LoadingLabel("共有記録を同期", busy && busyAction == "sync", "同期しています…") }
             if (members.isEmpty()) {
                 Text("メンバーを読み込んでいます。", modifier = Modifier.padding(top = 14.dp))
             }
@@ -1604,6 +1605,7 @@ private fun PersonalScreen(
     var password by remember { mutableStateOf("") }
     var serverDisplayName by remember(profile.name) { mutableStateOf(profile.name) }
     var serverBusy by remember { mutableStateOf(false) }
+    var serverBusyAction by remember { mutableStateOf("") }
     var serverMessage by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
         SectionTitle("アカウント設定")
@@ -1661,7 +1663,7 @@ private fun PersonalScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 ) { Text("プロフィールを保存") }
                 OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
-                    serverBusy = true
+                    serverBusy = true; serverBusyAction = "logout"
                     scope.launch {
                         runCatching { BiodiaryApi.logout(session) }
                         BiodiarySessionStore.clear(context)
@@ -1669,7 +1671,7 @@ private fun PersonalScreen(
                         serverMessage = "ログアウトしました。端末内の観察記録は残っています。"
                         serverBusy = false
                     }
-                }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("ログアウト") }
+                }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { LoadingLabel("ログアウト", serverBusy && serverBusyAction == "logout", "ログアウト中…") }
             }
         }
         }
@@ -1690,7 +1692,7 @@ private fun PersonalScreen(
                         label = { Text("アカウント名（新規作成時）") }, singleLine = true)
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(colors = readableButtonColors(), enabled = !serverBusy, onClick = {
-                            serverBusy = true
+                            serverBusy = true; serverBusyAction = "login"
                             scope.launch {
                                 runCatching { BiodiaryApi.login(serverUrl, loginName, password) }
                                     .onSuccess { response ->
@@ -1705,9 +1707,9 @@ private fun PersonalScreen(
                                     }.onFailure { serverMessage = it.message ?: "ログインできませんでした" }
                                 serverBusy = false
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("ログイン") }
+                        }, modifier = Modifier.weight(1f)) { LoadingLabel("ログイン", serverBusy && serverBusyAction == "login", "ログイン中…") }
                         OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
-                            serverBusy = true
+                            serverBusy = true; serverBusyAction = "register"
                             scope.launch {
                                 runCatching { BiodiaryApi.register(serverUrl, loginName, password, serverDisplayName) }
                                     .onSuccess { response ->
@@ -1722,19 +1724,19 @@ private fun PersonalScreen(
                                     }.onFailure { serverMessage = it.message ?: "作成できませんでした" }
                                 serverBusy = false
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("作成") }
+                        }, modifier = Modifier.weight(1f)) { LoadingLabel("作成", serverBusy && serverBusyAction == "register", "作成中…") }
                     }
                     TextField(colors = readableTextFieldColors(), value = serverUrl, onValueChange = { serverUrl = it },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         label = { Text("CloudflareのAPI URL（https://...）") }, singleLine = true)
                     OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
-                        serverBusy = true
+                        serverBusy = true; serverBusyAction = "check"
                         scope.launch {
                             val result = runCatching { BiodiaryApi.status(serverUrl) }
                             serverMessage = result.fold({ "接続できました：$it" }, { it.message ?: "接続できませんでした" })
                             serverBusy = false
                         }
-                    }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("接続確認") }
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("接続確認", serverBusy && serverBusyAction == "check", "確認しています…") }
                     if (serverMessage.isNotBlank())
                         Text(serverMessage, style = MaterialTheme.typography.bodySmall, color = Color.White,
                             modifier = Modifier.padding(top = 8.dp))
@@ -2088,7 +2090,7 @@ private fun ObservationEditor(
                     },
                     enabled = !locationBusy,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                ) { Text(if (locationBusy) "現在地を取得中…" else "現在地を取得") }
+                ) { LoadingLabel("現在地を取得", locationBusy, "現在地を取得中…") }
                 if (locationMessage.isNotBlank()) {
                     Text(locationMessage, style = MaterialTheme.typography.labelSmall, color = MutedWhite)
                 }

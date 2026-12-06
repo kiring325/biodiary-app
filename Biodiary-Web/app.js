@@ -35,6 +35,9 @@
   const seasonFor = value => { const m=new Date(value).getMonth(); return SEASONS.find(s=>s.months.includes(m))||SEASONS[0]; };
   const localDateTime = value => {const d=new Date(value);return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日 ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;};
   const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  // 通信中のボタン：押せなくするだけだと止まって見えるので、回るマークと「〜中…」の文字を出す
+  function setButtonLoading(button,loading,text){if(!button)return;if(loading){if(!('idleLabel' in button.dataset))button.dataset.idleLabel=button.textContent;if(text)button.textContent=text;button.classList.add('is-loading');button.setAttribute('aria-busy','true');button.disabled=true;}else{if('idleLabel' in button.dataset){button.textContent=button.dataset.idleLabel;delete button.dataset.idleLabel;}button.classList.remove('is-loading');button.removeAttribute('aria-busy');button.disabled=false;}}
+  const withButtonLoading=(selector,text,action)=>async(...args)=>{const button=$(selector);if(button?.disabled)return;setButtonLoading(button,true,text);try{return await action(...args);}finally{if(button?.isConnected)setButtonLoading(button,false);}};
   function notify(text){const el=$('#toast');el.textContent=text;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),2400);}
   function openDB(){return new Promise((resolve,reject)=>{const request=indexedDB.open(DB_NAME,1);request.onupgradeneeded=()=>{const d=request.result;d.createObjectStore('observations',{keyPath:'id'});d.createObjectStore('settings',{keyPath:'id'});};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
   function store(name,mode='readonly'){return db.transaction(name,mode).objectStore(name);}
@@ -77,9 +80,9 @@
     $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);renderMapFilters();renderMapPins();if(b.dataset.filterKey==='share')renderSharingFilters(),renderBook();};
     $('#avatar-button').onclick=()=>$('#avatar-file').click();$('#avatar-file').onchange=chooseAvatar;
     $('#resend-avatar').onclick=async()=>{if(!communitySession||!profile?.avatar)return;try{const account=await uploadAvatar(profile.avatar);profile.avatarUrl=account.avatarUrl;profile.avatarUpdatedAt=account.avatarUpdatedAt;await dbSet('profile',profile);if(communitySession.communityMember)await refreshCommunityMembers();renderAvatarState();notify('アイコンを保存しました');}catch(error){notify(error.message||'アイコンを保存できませんでした');}};
-    $('#save-profile').onclick=saveProfile;$('#new-tag-group').onclick=()=>editGroup();
+    $('#save-profile').onclick=withButtonLoading('#save-profile','保存しています…',saveProfile);$('#new-tag-group').onclick=()=>editGroup();
     $('#export-data').onclick=exportBackup;$('#import-data').onclick=()=>$('#import-file').click();$('#import-file').onchange=importBackup;
-    $('#server-check').onclick=checkServer;$('#server-login').onclick=loginCommunity;$('#server-register').onclick=registerCommunity;$('#server-logout').onclick=logoutCommunity;$('#server-sync').onclick=syncCommunity;$('#community-join-button').onclick=joinCommunity;$('#save-community-name').onclick=renameCommunity;
+    $('#server-check').onclick=withButtonLoading('#server-check','確認しています…',checkServer);$('#server-login').onclick=withButtonLoading('#server-login','ログイン中…',loginCommunity);$('#server-register').onclick=withButtonLoading('#server-register','作成中…',registerCommunity);$('#server-logout').onclick=withButtonLoading('#server-logout','ログアウト中…',logoutCommunity);$('#server-sync').onclick=syncCommunity;$('#community-join-button').onclick=withButtonLoading('#community-join-button','参加しています…',joinCommunity);$('#save-community-name').onclick=renameCommunity;
     $('#refresh-community').onclick=()=>refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));
     $('#tag-group-list').onclick=handleGroupAction;
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal-root .modal')?.dataset.busy)closeModal();});
@@ -217,7 +220,7 @@
   }
   async function syncCommunity(){
     if(!communitySession?.communityMember)return setServerMessage('コミュニティに参加すると共有記録を同期できます。');
-    const button=$('#server-sync');if(button.disabled)return;button.disabled=true;
+    const button=$('#server-sync');if(button.disabled)return;setButtonLoading(button,true,'同期しています…');
     const accountId=communitySession.accountId,key='sync-cursor-'+accountId,since=Number(await dbGet(key).catch(()=>0))||0;
     let offset=0,serverTime=0,visibleIds=null,changed=0,photosDownloaded=0;
     const failures=[];
@@ -261,7 +264,7 @@
       setServerMessage('同期完了：更新'+changed+'件・写真'+photosDownloaded+'枚'+(failures.length?'。未取得の写真は次回再試行します。':''));
       if(failures.length)showModal('同期できなかった写真','<p>ほかの記録は同期しました。通信が復旧したら、もう一度同期してください。</p><ul>'+failures.map(message=>'<li>'+esc(message)+'</li>').join('')+'</ul>');
     }catch(error){$('#sync-status').textContent='同期に失敗しました。もう一度「共有記録を同期」を押してください。';setServerMessage(error.message||'同期できませんでした');}
-    finally{button.disabled=false;}
+    finally{setButtonLoading(button,false);}
   }
   async function refreshCommunityMembers(){await refreshCommunitySettings();
     if(!communitySession?.communityMember){communityMembers=[];renderCommunity();renderAvatarState();return;}
@@ -303,14 +306,14 @@
   async function renameCommunity(){
     const name=$('#community-name-input').value.trim(),button=$('#save-community-name');
     if(!name||name.length>60)return notify('コミュニティ名は1〜60文字で入力してください');
-    button.disabled=true;const accountId=communitySession?.accountId,token=communitySession?.token;
+    setButtonLoading(button,true,'変更しています…');const accountId=communitySession?.accountId,token=communitySession?.token;
     try{
       const result=await serverRequest('/api/v1/community',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
       if(communitySession?.accountId!==accountId||communitySession?.token!==token)return;
       communitySettings={...result.community,accountId};$('#community-name').textContent=communitySettings.name;$('#community-name-input').value=communitySettings.name;
       notify('コミュニティ名を変更しました');
     }catch(error){notify(error.message);}
-    finally{button.disabled=false;}
+    finally{setButtonLoading(button,false);}
   }
   function renderCommunity(){const root=$('#community-members');renderCommunitySession();if(!communitySession){root.innerHTML='<p class="account-note">アカウントにログインしてください。</p>';return;}if(!communitySession.communityMember){root.innerHTML='<p class="account-note">参加前でも地図と図鑑を利用できます。</p>';return;}root.innerHTML=communityMembers.length?communityMembers.map(m=>`<article class="community-member"><button type="button" class="member-avatar" data-profile="${esc(m.accountId)}" aria-label="${esc(m.displayName||m.loginName)}のプロフィール">${m.avatarDataUrl?`<img src="${m.avatarDataUrl}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1).toUpperCase())}</button><div><strong>${esc(m.displayName||m.loginName)}</strong><small>アカウントID：${esc(m.accountId)}</small>${m.avatarUrl&&!m.avatarDataUrl?'<small>アイコンを読み込めませんでした</small>':''}<p>${esc(m.message||'ひとことはまだありません')}</p></div></article>`).join(''):'<p class="account-note">メンバー情報を読み込んでいます。更新を押してください。</p>';}
   function resizeAvatar(source){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(source),image=new Image();image.onload=()=>{const side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);URL.revokeObjectURL(url);canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('アイコンを処理できませんでした')),'image/jpeg',.82);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('アイコンを読み込めませんでした'));};image.src=url;});}
@@ -534,7 +537,7 @@
     const render=()=>{
       const items=eligible();
       $('#bulk-share-count').textContent=selected.size+'件選択';
-      $('#bulk-share-confirm').disabled=busy||!items.some(o=>selected.has(o.id));
+      $('#bulk-share-confirm').disabled=busy||!items.some(o=>selected.has(o.id));$('#bulk-share-confirm').classList.toggle('is-loading',busy);
       $('#bulk-share-all').disabled=busy||!items.length;
       $('#bulk-share-clear').disabled=busy||!selected.size;
       $('#bulk-share-cancel').disabled=busy;
@@ -582,7 +585,7 @@
     const share=!o.isShared;
     if(!share&&!confirm('「'+o.name+'」の共有を停止しますか？'))return;
     const perform=async()=>{
-      const button=$('#share-preview-confirm');if(button)button.disabled=true;
+      const button=$('#share-preview-confirm');setButtonLoading(button,true,share?'共有しています…':'停止しています…');
       try{
         if(share){
           await uploadObservation({...o,isShared:true},!!o.owner?.accountId);
@@ -592,7 +595,7 @@
         }else{await uploadObservation({...o,isShared:false},true);o.isShared=false;}
         await dbPutObservation(o);closeModal();renderSharingFilters();renderMapPins();renderBook();
         notify(share?'コミュニティに共有しました':'共有を停止しました');
-      }catch(error){notify(error.message||'共有設定を変更できませんでした');if(button)button.disabled=false;}
+      }catch(error){notify(error.message||'共有設定を変更できませんでした');if(button?.isConnected)setButtonLoading(button,false);}
     };
     if(!share)return perform();
     const tagNames=(o.tags||[]).map(tag=>tag.name).join('・')||'なし';
