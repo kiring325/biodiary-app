@@ -433,8 +433,44 @@ private fun NatureAlbumApp() {
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) photoToCrop = uri
     }
+    // カメラで撮ったあとだけ、「インスタント投稿」と「詳しく記録する」を選べる
+    var capturedPhoto by remember { mutableStateOf<Uri?>(null) }
+    var instantSaving by remember { mutableStateOf(false) }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        if (saved) photoToCrop = cameraUri
+        if (saved) capturedPhoto = cameraUri
+    }
+    // インスタント投稿：写真の位置情報、なければ現在地と、撮影日時だけで自分の記録として保存する（共有はしない）
+    fun saveInstant(uri: Uri, point: GeoPoint, dateMillis: Long) {
+        scope.launch {
+            runCatching {
+                ObservationStore.add(context, listOf(uri), Observation(
+                    id = ObservationStore.newId(), name = "", photoPath = "", dateMillis = dateMillis,
+                    latitude = point.latitude, longitude = point.longitude, instant = true,
+                ))
+            }.onSuccess { saved ->
+                observations.add(saved); selectedId = saved.id; capturedPhoto = null
+                sharingMessage = "インスタント投稿で保存しました。名前やジャンルは、あとから「編集」で入力できます。"
+            }.onFailure { sharingMessage = "写真を保存できませんでした：${it.message}" }
+            instantSaving = false
+        }
+    }
+    // 現在地が取れないときは、詳しく記録する画面で地図から場所を選んでもらう
+    fun instantWithCurrentLocation(uri: Uri, dateMillis: Long) {
+        fetchCurrentGeoPoint(context) { point, message ->
+            if (point != null) saveInstant(uri, point, dateMillis)
+            else {
+                instantSaving = false; capturedPhoto = null; pendingPhoto = uri
+                sharingMessage = (message ?: "現在地を取得できませんでした。") + "\n詳しく記録する画面で、地図から場所を選んでください。"
+            }
+        }
+    }
+    val instantLocationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        val uri = capturedPhoto ?: return@rememberLauncherForActivityResult
+        if (granted.values.any { it }) instantWithCurrentLocation(uri, readPhotoMetadata(context, uri).dateMillis)
+        else {
+            instantSaving = false; capturedPhoto = null; pendingPhoto = uri
+            sharingMessage = "位置情報が使えないため、詳しく記録する画面を開きました。地図から場所を選んでください。"
+        }
     }
     val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) avatarToCrop = uri
@@ -695,6 +731,14 @@ private fun NatureAlbumApp() {
                     Text("このグループにはまだタグがありません", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(start = 14.dp, bottom = 3.dp))
                 }
             }
+            PlaceSearchBar(
+                onSelect = { place ->
+                    observationMapCenter = GeoPoint(place.latitude, place.longitude)
+                    observationMapZoom = place.zoom
+                    observationMapFocusRequest += 1
+                },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+            )
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp)) {
                 OsmMap(
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
@@ -737,7 +781,9 @@ private fun NatureAlbumApp() {
                             Spacer(Modifier.width(11.dp))
                             Column(Modifier.weight(1f)) {
                                 Text((if (item.locationPrivate) "${item.prefecture}・場所非公開" else item.place.ifBlank { "撮影地点" }) + " · " + formatDate(item.dateMillis), style = MaterialTheme.typography.labelSmall, color = item.season.color)
-                                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                Text(item.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                if (item.instant) Text("インスタント投稿（共有するには「編集」で名前とジャンルを入力）",
+                                    style = MaterialTheme.typography.labelSmall, color = CardText)
                                 if (item.isShared && item.ownerAccountId.isNotBlank()) {
                                     val displayName = communityMembers.firstOrNull { it.accountId == item.ownerAccountId }
                                         ?.let { it.displayName.ifBlank { it.loginName } } ?: item.ownerLoginName.ifBlank { item.ownerAccountId }
@@ -783,6 +829,7 @@ private fun NatureAlbumApp() {
                             } else {
                                 TextButton(colors = readableTextButtonColors(), onClick = {
                                     if (serverSession?.communityMember != true) sharingMessage = "共有するには、コミュニティ画面から参加してください。"
+                                    else if (item.instant) sharingMessage = "インスタント投稿は共有できません。「編集」で名前とジャンルを入力して保存すると、共有できるようになります。"
                                     else sharingTarget = item
                                 }) { Text(if (item.isShared) "共有を停止" else "共有する", color = if (item.isShared) Color(0xFFFFA0A0) else Color.White) }
                                 TextButton(colors = readableTextButtonColors(), onClick = { editingObservation = item }) { Text("編集", color = Color.White) }
@@ -1008,6 +1055,38 @@ private fun NatureAlbumApp() {
             confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = { showGuideFor = null }) { Text("はじめる", color = Color.White) } },
         )
     }
+    capturedPhoto?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { if (!instantSaving) capturedPhoto = null },
+            title = { Text("撮影した写真") },
+            text = {
+                Column {
+                    Text("インスタント投稿：場所と日時だけで、自分の地図にすぐ保存します。名前やジャンルは、あとから「編集」で入力できます。")
+                    Text("インスタント投稿のままでは共有できません。", color = CardText, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    Button(colors = readableButtonColors(), enabled = !instantSaving, onClick = {
+                        instantSaving = true
+                        val metadata = readPhotoMetadata(context, uri)
+                        val location = metadata.location
+                        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        when {
+                            location != null -> saveInstant(uri, location, metadata.dateMillis)
+                            fine || coarse -> instantWithCurrentLocation(uri, metadata.dateMillis)
+                            else -> instantLocationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }
+                    }) { LoadingLabel("インスタント投稿", instantSaving, "保存しています…") }
+                    TextButton(colors = readableTextButtonColors(), enabled = !instantSaving, onClick = {
+                        capturedPhoto = null; photoToCrop = uri
+                    }) { Text("詳しく記録する") }
+                }
+            },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !instantSaving, onClick = { capturedPhoto = null }) { Text("キャンセル") } },
+        )
+    }
     if (showPhotoMenu) {
         AlertDialog(
             onDismissRequest = { showPhotoMenu = false },
@@ -1128,7 +1207,7 @@ private fun NatureAlbumApp() {
     if (showBulkShare) {
         val activeSession = serverSession
         val eligible = accountObservations.filter { item ->
-            activeSession != null && !item.isShared && item.localAccountId == activeSession.accountId &&
+            activeSession != null && !item.isShared && !item.instant && item.localAccountId == activeSession.accountId &&
                 (item.ownerAccountId.isBlank() || item.ownerAccountId == activeSession.accountId)
         }.sortedByDescending { it.postedAt.takeIf { date -> date > 0 } ?: it.dateMillis }
         AlertDialog(
@@ -1296,7 +1375,7 @@ private fun ObservationDetailDialog(
         ?: observation.ownerLoginName
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(observation.name) },
+        title = { Text(observation.displayName) },
         text = {
             Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState())) {
                 if (related.size > 1) {
@@ -1864,7 +1943,8 @@ private fun ObservationEditor(
         mutableStateOf(original?.tagValues?.mapValues { it.value.toSet() }.orEmpty())
     }
     var addTagGroup by remember { mutableStateOf<UserTagGroup?>(null) }
-    var category by remember(photoUri, original?.id) { mutableStateOf<LifeCategory?>(original?.category) }
+    // インスタント投稿を編集するときは、ジャンルを選び直してもらう
+    var category by remember(photoUri, original?.id) { mutableStateOf<LifeCategory?>(original?.takeUnless { it.instant }?.category) }
     var dateMillis by remember(photoUri, original?.id) { mutableStateOf(original?.dateMillis ?: metadata.dateMillis) }
     var location by remember(photoUri, original?.id) {
         mutableStateOf(original?.let { GeoPoint(it.latitude, it.longitude) } ?: metadata.location)

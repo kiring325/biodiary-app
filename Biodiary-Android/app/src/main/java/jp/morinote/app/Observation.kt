@@ -103,7 +103,11 @@ data class Observation(
     val likeCount: Int = 0,
     val likedByMe: Boolean = false,
     val remoteUpdatedAt: Long = 0,
+    // インスタント投稿：カメラで撮った直後に、場所と日時だけで保存した記録。名前やジャンルを入れて保存し直すまで共有できない
+    val instant: Boolean = false,
 ) {
     val season: Season get() = Season.fromDate(dateMillis)
     val photoPaths: List<String> get() = (listOf(photoPath) + extraPhotoPaths).take(4)
+    // 画面に出す名前。インスタント投稿などで名前がないときは「名前未入力」
+    val displayName: String get() = name.trim().ifBlank { "名前未入力" }
 }

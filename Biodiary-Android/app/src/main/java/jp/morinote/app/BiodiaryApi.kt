@@ -525,6 +525,7 @@ object BiodiaryApi {
 
     suspend fun setObservationShared(session: BiodiarySession, observation: Observation, shared: Boolean,
                                      groups: List<UserTagGroup> = emptyList(), syncGroups: Boolean = true) = withContext(Dispatchers.IO) {
+        require(!(shared && observation.instant)) { "インスタント投稿は共有できません。名前とジャンルを入力して保存してください。" }
         val data = observationJson(observation).put("shared", shared)
         if (shared && syncGroups) putTagGroups(session, groups)
         val creating = observation.ownerAccountId != session.accountId

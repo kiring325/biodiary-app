@@ -75,6 +75,8 @@
     document.addEventListener('scroll',e=>{if(e.target.classList?.contains('chip-row'))updateChipFade(e.target);},true);
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
+    $('#place-search').onsubmit=searchPlace;
+    $('#place-results').onclick=e=>{if(e.target.closest('[data-place-close]'))return closePlaceResults();const index=e.target.closest('[data-place-index]')?.dataset.placeIndex;if(index!=null&&placeCandidates[index])moveToPlace(placeCandidates[index]);};
     $('#sync-banner').onclick=e=>{if(e.target.closest('[data-sync-now]'))syncCommunity();};
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForSharedUpdates();});
     setInterval(()=>{if(!document.hidden&&['map-view','book-view'].includes(currentView))checkForSharedUpdates({force:true});},UPDATE_CHECK_INTERVAL);
@@ -250,6 +252,38 @@
     if(syncRunning){el.innerHTML=`<span class="sync-banner-spinner" aria-hidden="true"></span><span class="sync-banner-text">${syncAuto?'みんなの共有記録を読み込んでいます…':'共有記録を同期しています…'}</span>`;return;}
     const text=syncFailed?'共有記録を読み込めませんでした。':sharedUpdates.count?`新しい共有記録が${sharedUpdates.count}件${sharedUpdates.more?'以上':''}あります`:'共有記録に変更があります';
     el.innerHTML=`<span class="sync-banner-text">${text}</span><button type="button" class="sync-banner-button" data-sync-now>${syncFailed?'もう一度読み込む':'今すぐ同期'}</button>`;
+  }
+  // 地名検索（OpenStreetMap の Nominatim）。利用規約に合わせ、検索ボタンを押したときだけ、1秒に1回までにする。
+  // 候補が1つならそのまま移動し、複数なら候補を並べて選んでもらう
+  let placeCandidates=[],lastPlaceSearchAt=0;
+  function placeMessage(text){const el=$('#place-search-message');el.textContent=text||'';el.hidden=!text;}
+  function closePlaceResults(){placeCandidates=[];const el=$('#place-results');el.innerHTML='';el.hidden=true;}
+  function moveToPlace(place){
+    closePlaceResults();placeMessage('');if(!mainMap)return;
+    const box=place.boundingbox?.map(Number);
+    if(box?.length===4&&box.every(Number.isFinite)&&box[1]-box[0]>0.0005)mainMap.fitBounds([[box[0],box[2]],[box[1],box[3]]],{maxZoom:16,padding:[20,20]});
+    else mainMap.setView([Number(place.lat),Number(place.lon)],14);
+  }
+  function placeDetail(place,name){return String(place.display_name||'').split(',').map(x=>x.trim()).filter(x=>x&&x!==name&&x!=='日本'&&!/^[0-9-]+$/.test(x)).reverse().join(' ');}
+  async function searchPlace(event){
+    event?.preventDefault();
+    const query=$('#place-search-input').value.trim(),button=$('#place-search-button');
+    if(!query||button.disabled)return;
+    if(Date.now()-lastPlaceSearchAt<1100)return placeMessage('少し待ってから、もう一度検索してください。');
+    lastPlaceSearchAt=Date.now();closePlaceResults();placeMessage('');$('#place-search-input').blur();
+    setButtonLoading(button,true,'検索中…');
+    try{
+      const response=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(query),{headers:{Accept:'application/json'}});
+      if(!response.ok)throw new Error('地名を検索できませんでした（'+response.status+'）');
+      const found=(await response.json()).filter(place=>Number.isFinite(Number(place.lat))&&Number.isFinite(Number(place.lon)));
+      if(!found.length)return placeMessage('「'+query+'」は見つかりませんでした。別の書き方で試してください。');
+      if(found.length===1)return moveToPlace(found[0]);
+      placeCandidates=found;
+      const el=$('#place-results');
+      el.innerHTML='<p class="place-results-title">候補から選んでください</p>'+found.map((place,index)=>{const name=(place.name||String(place.display_name||'').split(',')[0]||query).trim(),detail=placeDetail(place,name);return `<button type="button" class="place-result" data-place-index="${index}"><strong>${esc(name)}</strong>${detail?`<small>${esc(detail)}</small>`:''}</button>`;}).join('')+'<button type="button" class="place-results-close" data-place-close>閉じる</button>';
+      el.hidden=false;
+    }catch(error){placeMessage(error.message&&!/fetch/i.test(error.message)?error.message:'地名を検索できませんでした。通信状態を確認してください。');}
+    finally{setButtonLoading(button,false);}
   }
   async function syncCommunity(){
     if(!communitySession?.communityMember)return setServerMessage('コミュニティに参加すると共有記録を同期できます。');
