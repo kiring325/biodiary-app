@@ -1,6 +1,6 @@
 // 自動生成ファイル。直接編集しないこと（shared/definitions.mjs を直して node shared/sync.mjs を実行する）
 window.BIODIARY_SHARED = {
-  "version": "0.1.4",
+  "version": "0.1.5",
   "categories": [
     {
       "code": "WOOD",

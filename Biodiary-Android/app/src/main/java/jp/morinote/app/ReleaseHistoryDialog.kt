@@ -59,6 +59,6 @@ internal fun ReleaseHistoryDialog(onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる", color = Color.White) } },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる", color = Color.White) } },
     )
 }

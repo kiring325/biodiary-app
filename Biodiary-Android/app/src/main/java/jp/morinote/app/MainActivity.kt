@@ -296,6 +296,49 @@ private fun NatureAlbumApp() {
     var sharingMessage by remember { mutableStateOf("") }
     var userProfile by remember { mutableStateOf(UserProfileStore.load(context)) }
     var serverSession by remember { mutableStateOf(BiodiarySessionStore.load(context)) }
+    // 共有記録の新着のお知らせ（地図・図鑑の上の帯）
+    var sharedSyncRunning by remember { mutableStateOf(false) }
+    var sharedSyncAutomatic by remember { mutableStateOf(false) }
+    var sharedSyncFailed by remember { mutableStateOf(false) }
+    var sharedUpdates by remember { mutableStateOf<SharedUpdateCheck?>(null) }
+    var lastSharedUpdateCheck by remember { mutableLongStateOf(0L) }
+    // 共有記録の同期。コミュニティ画面のボタン・帯の「今すぐ同期」・初回の自動同期の共通の処理
+    suspend fun runSharedSync(automatic: Boolean): ObservationSyncResult {
+        val activeSession = serverSession ?: error("先にログインしてください。")
+        check(!sharedSyncRunning) { "同期中です。終わるまでお待ちください。" }
+        sharedSyncRunning = true; sharedSyncAutomatic = automatic; sharedSyncFailed = false
+        try {
+            val synchronized = BiodiaryApi.syncObservations(context, activeSession)
+            userTagGroups.clear()
+            userTagGroups.addAll(TagGroupStore.load(context))
+            observations.clear()
+            observations.addAll(synchronized.observations)
+            val members = runCatching { BiodiaryApi.communityMembers(context, activeSession) }
+                .getOrDefault(communityMembers.toList())
+            communityMembers.clear()
+            communityMembers.addAll(members)
+            sharedUpdates = null
+            return synchronized
+        } catch (error: Throwable) {
+            if (error !is kotlinx.coroutines.CancellationException) sharedSyncFailed = true
+            throw error
+        } finally {
+            sharedSyncRunning = false; sharedSyncAutomatic = false
+            lastSharedUpdateCheck = System.currentTimeMillis()
+        }
+    }
+
+    // 新着の確認。まだ一度も同期していなければ自動で同期する。失敗しても黙っておく（コミュニティ画面から同期できる）
+    suspend fun checkSharedUpdates(force: Boolean) {
+        val activeSession = serverSession ?: return
+        if (!activeSession.communityMember || sharedSyncRunning) return
+        if (!force && System.currentTimeMillis() - lastSharedUpdateCheck < 60_000) return
+        lastSharedUpdateCheck = System.currentTimeMillis()
+        val result = runCatching { BiodiaryApi.checkSharedUpdates(context, activeSession) }.getOrNull() ?: return
+        if (serverSession?.accountId != activeSession.accountId) return
+        // 初回の自動同期は、タブを切り替えても止まらないよう画面全体のスコープで動かす
+        if (result.neverSynced) scope.launch { runCatching { runSharedSync(true) } } else if (!sharedSyncRunning) sharedUpdates = result
+    }
     var showGuideFor by remember { mutableStateOf<String?>(null) }
     var avatarSyncAttemptedToken by remember { mutableStateOf<String?>(null) }
 
@@ -447,7 +490,7 @@ private fun NatureAlbumApp() {
                 selectedTab = MainTab.ENCYCLOPEDIA
                 detailId = observation.id
             })
-            TextButton(onClick = { showReleaseHistory = true }) {
+            TextButton(colors = readableTextButtonColors(), onClick = { showReleaseHistory = true }) {
                 Text("ver${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium, color = Color.White)
             }
         }, colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = PanelGreen, titleContentColor = Color.White))
@@ -489,6 +532,10 @@ private fun NatureAlbumApp() {
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (serverSession?.communityMember == true && selectedTab in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA)) {
+                SharedSyncBanner(sharedSyncRunning, sharedSyncAutomatic, sharedSyncFailed, sharedUpdates,
+                    onSyncNow = { scope.launch { runCatching { runSharedSync(false) } } })
+            }
             if (selectedTab == MainTab.ENCYCLOPEDIA) {
                 CatalogScreen(accountObservations, communityMembers.toList(), selectedGroupValues[BuiltInGroup.SHARING.id].orEmpty(),
                     onProfileClick = { profileId = it },
@@ -506,19 +553,7 @@ private fun NatureAlbumApp() {
                 CommunityScreen(serverSession, communityMembers.toList(),
                     onProfileClick = { profileId = it },
                     onSessionChanged = { updated -> serverSession = updated },
-                    onSync = {
-                        val activeSession = serverSession ?: error("先にログインしてください。")
-                        val synchronized = BiodiaryApi.syncObservations(context, activeSession)
-                        userTagGroups.clear()
-                        userTagGroups.addAll(TagGroupStore.load(context))
-                        observations.clear()
-                        observations.addAll(synchronized.observations)
-                        val members = runCatching { BiodiaryApi.communityMembers(context, activeSession) }
-                            .getOrDefault(communityMembers.toList())
-                        communityMembers.clear()
-                        communityMembers.addAll(members)
-                        synchronized
-                    },
+                    onSync = { runSharedSync(false) },
                 )
             } else if (selectedTab == MainTab.PERSONAL || serverSession == null) {
                 PersonalScreen(
@@ -591,7 +626,7 @@ private fun NatureAlbumApp() {
                     SectionTitle("観察記録")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
+                    TextButton(colors = readableTextButtonColors(), onClick = {
                         if (serverSession?.communityMember == true) {
                             bulkShareSelection = emptySet()
                             bulkShareStatus = ""
@@ -618,7 +653,7 @@ private fun NatureAlbumApp() {
                             label = { Text(group.label) },
                         )
                         group.userGroup?.let { userGroup ->
-                            TextButton(onClick = { deleteGroupTarget = userGroup }) { Text("×", color = Color.White) }
+                            TextButton(colors = readableTextButtonColors(), onClick = { deleteGroupTarget = userGroup }) { Text("×", color = Color.White) }
                         }
                     }
                 }
@@ -653,7 +688,7 @@ private fun NatureAlbumApp() {
                         }
                     }
                     group.userGroup?.let { userGroup ->
-                        TextButton(onClick = { manageTagGroupId = userGroup.id }) { Text("タグ管理") }
+                        TextButton(colors = readableTextButtonColors(), onClick = { manageTagGroupId = userGroup.id }) { Text("タグ管理") }
                     }
                 }
                 if (options.isEmpty()) {
@@ -737,7 +772,7 @@ private fun NatureAlbumApp() {
                             }
                         }
                         val publicPoint = item.mapPoint()
-                        TextButton(onClick = {
+                        TextButton(colors = readableTextButtonColors(), onClick = {
                             val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${publicPoint.latitude},${publicPoint.longitude}")
                             context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                         }, modifier = Modifier.align(Alignment.End)) { Text("Googleマップで確認", color = Color.White) }
@@ -746,12 +781,12 @@ private fun NatureAlbumApp() {
                             if (ownedByAnotherAccount) {
                                 Text("コミュニティの共有記録", color = MutedWhite, modifier = Modifier.padding(12.dp))
                             } else {
-                                TextButton(onClick = {
+                                TextButton(colors = readableTextButtonColors(), onClick = {
                                     if (serverSession?.communityMember != true) sharingMessage = "共有するには、コミュニティ画面から参加してください。"
                                     else sharingTarget = item
                                 }) { Text(if (item.isShared) "共有を停止" else "共有する", color = if (item.isShared) Color(0xFFFFA0A0) else Color.White) }
-                                TextButton(onClick = { editingObservation = item }) { Text("編集", color = Color.White) }
-                                TextButton(onClick = { deleteTarget = item }) { Text("削除", color = Color(0xFFFF626B)) }
+                                TextButton(colors = readableTextButtonColors(), onClick = { editingObservation = item }) { Text("編集", color = Color.White) }
+                                TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = item }) { Text("削除", color = Color(0xFFFF626B)) }
                             }
                         }
                     }
@@ -761,8 +796,8 @@ private fun NatureAlbumApp() {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = { showPhotoMenu = true }, modifier = Modifier.weight(1f)) { Text("観察を記録") }
-                OutlinedButton(onClick = { showCreateTagGroup = true }, modifier = Modifier.weight(1f)) { Text("＋ タググループ") }
+                Button(colors = readableButtonColors(), onClick = { showPhotoMenu = true }, modifier = Modifier.weight(1f)) { Text("観察を記録") }
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { showCreateTagGroup = true }, modifier = Modifier.weight(1f)) { Text("＋ タググループ") }
             }
             }
         }
@@ -770,6 +805,15 @@ private fun NatureAlbumApp() {
 
     if (showReleaseHistory) {
         ReleaseHistoryDialog(onDismiss = { showReleaseHistory = false })
+    }
+
+    LaunchedEffect(selectedTab, serverSession?.token, serverSession?.communityMember) {
+        if (selectedTab !in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA) || serverSession?.communityMember != true) return@LaunchedEffect
+        checkSharedUpdates(force = false)
+        while (true) {
+            delay(5 * 60_000L)
+            checkSharedUpdates(force = true)
+        }
     }
 
     LaunchedEffect(selectedTab, serverSession?.token) {
@@ -908,7 +952,7 @@ private fun NatureAlbumApp() {
             title = { Text("タググループを削除") },
             text = { Text("「${target.name}」と、そのグループのタグをすべての観察記録から削除します。元に戻せません。") },
             confirmButton = {
-                Button(onClick = {
+                Button(colors = dangerButtonColors(), onClick = {
                     scope.launch {
                         val updatedObservations = ObservationStore.removeTagGroup(context, target.id)
                         observations.clear()
@@ -922,7 +966,7 @@ private fun NatureAlbumApp() {
                     }
                 }) { Text("削除する") }
             },
-            dismissButton = { TextButton(onClick = { deleteGroupTarget = null }) { Text("キャンセル", color = Color.White) } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { deleteGroupTarget = null }) { Text("キャンセル", color = Color.White) } },
         )
     }
     deleteTagTarget?.let { (group, tag) ->
@@ -932,7 +976,7 @@ private fun NatureAlbumApp() {
             title = { Text("タグを削除") },
             text = { Text("「${tag.name}」を削除し、設定されている${assignedCount}件の観察記録からも外します。") },
             confirmButton = {
-                Button(onClick = {
+                Button(colors = dangerButtonColors(), onClick = {
                     scope.launch {
                         val updatedObservations = ObservationStore.removeTag(context, group.id, tag.name)
                         observations.clear()
@@ -948,7 +992,7 @@ private fun NatureAlbumApp() {
                     }
                 }) { Text("削除する") }
             },
-            dismissButton = { TextButton(onClick = { deleteTagTarget = null }) { Text("キャンセル", color = Color.White) } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { deleteTagTarget = null }) { Text("キャンセル", color = Color.White) } },
         )
     }
     if (showGuideFor == serverSession?.accountId && showGuideFor != null) {
@@ -961,7 +1005,7 @@ private fun NatureAlbumApp() {
                     "③ 「保存」で自分の地図と図鑑に記録します。この時点では公開されません。\n\n" +
                     "④ 共有するにはコミュニティに参加し、記録の詳細から「共有する」を押します。複数の記録は地図の「まとめて共有」から選べます。"
             ) },
-            confirmButton = { TextButton(onClick = { showGuideFor = null }) { Text("はじめる", color = Color.White) } },
+            confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = { showGuideFor = null }) { Text("はじめる", color = Color.White) } },
         )
     }
     if (showPhotoMenu) {
@@ -971,7 +1015,7 @@ private fun NatureAlbumApp() {
             text = { Text("新しく撮影するか、端末の写真から選べます。") },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = {
+                    TextButton(colors = readableTextButtonColors(), onClick = {
                         showPhotoMenu = false
                         val directory = File(context.cacheDir, "camera").apply { mkdirs() }
                         val file = File(directory, "${UUID.randomUUID()}.jpg")
@@ -979,13 +1023,13 @@ private fun NatureAlbumApp() {
                         cameraUri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
                         cameraCapture.launch(cameraUri!!)
                     }) { Text("カメラで撮影") }
-                    TextButton(onClick = {
+                    TextButton(colors = readableTextButtonColors(), onClick = {
                         showPhotoMenu = false
                         galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }) { Text("端末の写真から選ぶ") }
                 }
             },
-            dismissButton = { TextButton(onClick = { showPhotoMenu = false }) { Text("キャンセル", color = Color.White) } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { showPhotoMenu = false }) { Text("キャンセル", color = Color.White) } },
         )
     }
 
@@ -1062,7 +1106,7 @@ private fun NatureAlbumApp() {
             title = { Text("観察記録を削除") },
             text = { Text(if (target.ownerAccountId.isNotBlank()) "「${target.name}」を端末とコミュニティのサーバーから削除します。元に戻せません。" else "「${target.name}」の写真と記録を端末から削除します。元に戻せません。") },
             confirmButton = {
-                Button(onClick = {
+                Button(colors = dangerButtonColors(), onClick = {
                     scope.launch {
                         runCatching {
                             if (target.ownerAccountId.isNotBlank()) {
@@ -1078,7 +1122,7 @@ private fun NatureAlbumApp() {
                     }
                 }) { Text("削除する") }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("キャンセル", color = Color.White) } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = null }) { Text("キャンセル", color = Color.White) } },
         )
     }
     if (showBulkShare) {
@@ -1095,10 +1139,10 @@ private fun NatureAlbumApp() {
                     Text("未共有の自分の投稿を選んでください。選択した投稿の写真・日時・場所・タグ・コメントを公開します。")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${bulkShareSelection.size}件選択", modifier = Modifier.weight(1f))
-                        TextButton(enabled = !bulkShareBusy && eligible.isNotEmpty(), onClick = {
+                        TextButton(colors = readableTextButtonColors(), enabled = !bulkShareBusy && eligible.isNotEmpty(), onClick = {
                             bulkShareSelection = eligible.map { it.id }.toSet()
                         }) { Text("すべて選択") }
-                        TextButton(enabled = !bulkShareBusy && bulkShareSelection.isNotEmpty(), onClick = {
+                        TextButton(colors = readableTextButtonColors(), enabled = !bulkShareBusy && bulkShareSelection.isNotEmpty(), onClick = {
                             bulkShareSelection = emptySet()
                         }) { Text("解除") }
                     }
@@ -1106,7 +1150,7 @@ private fun NatureAlbumApp() {
                     else LazyColumn(Modifier.height(320.dp)) {
                         items(eligible, key = { it.id }) { item ->
                             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = item.id in bulkShareSelection, enabled = !bulkShareBusy,
+                                Checkbox(colors = readableCheckboxColors(), checked = item.id in bulkShareSelection, enabled = !bulkShareBusy,
                                     onCheckedChange = { checked ->
                                         bulkShareSelection = if (checked) bulkShareSelection + item.id else bulkShareSelection - item.id
                                     })
@@ -1130,7 +1174,7 @@ private fun NatureAlbumApp() {
                 }
             },
             confirmButton = {
-                Button(enabled = !bulkShareBusy && activeSession?.communityMember == true &&
+                Button(colors = readableButtonColors(), enabled = !bulkShareBusy && activeSession?.communityMember == true &&
                     eligible.any { it.id in bulkShareSelection }, onClick = {
                     val session = activeSession ?: return@Button
                     val selectedItems = eligible.filter { it.id in bulkShareSelection }
@@ -1169,9 +1213,9 @@ private fun NatureAlbumApp() {
                             sharingMessage = "${success}件をコミュニティに共有しました"
                         } else bulkShareStatus = "${success}件共有しました。失敗した${failures.size}件は選択を残しています。\n" + failures.joinToString("\n")
                     }
-                }) { Text("${bulkShareSelection.size}件を共有") }
+                }) { LoadingLabel("${bulkShareSelection.size}件を共有", bulkShareBusy, "共有しています…") }
             },
-            dismissButton = { TextButton(enabled = !bulkShareBusy, onClick = { showBulkShare = false }) {
+            dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !bulkShareBusy, onClick = { showBulkShare = false }) {
                 Text("閉じる", color = Color.White)
             } },
         )
@@ -1195,7 +1239,7 @@ private fun NatureAlbumApp() {
                 } else Text("「${target.name}」をコミュニティの一覧から非表示にします。サーバー上の記録は自分用として残ります。")
             },
             confirmButton = {
-                Button(enabled = serverSession != null, onClick = {
+                Button(colors = readableButtonColors(), enabled = serverSession != null, onClick = {
                     val activeSession = serverSession
                     if (activeSession != null) scope.launch {
                         val updated = target.copy(isShared = turningOn, ownerAccountId = activeSession.accountId,
@@ -1214,14 +1258,14 @@ private fun NatureAlbumApp() {
                     }
                 }) { Text(if (turningOn) "共有する" else "停止する") }
             },
-            dismissButton = { TextButton(onClick = { sharingTarget = null }) { Text("キャンセル", color = Color.White) } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { sharingTarget = null }) { Text("キャンセル", color = Color.White) } },
         )
     }
     if (sharingMessage.isNotBlank()) {
         AlertDialog(
             onDismissRequest = { sharingMessage = "" },
             text = { Text(sharingMessage) },
-            confirmButton = { TextButton(onClick = { sharingMessage = "" }) { Text("閉じる", color = Color.White) } },
+            confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = { sharingMessage = "" }) { Text("閉じる", color = Color.White) } },
         )
     }
 }
@@ -1305,9 +1349,9 @@ private fun ObservationDetailDialog(
                 }
                 if (observation.photoPaths.size > 1) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { photoIndex -= 1 }, enabled = photoIndex > 0) { Text("前へ") }
+                        TextButton(colors = readableTextButtonColors(), onClick = { photoIndex -= 1 }, enabled = photoIndex > 0) { Text("前へ") }
                         Text("${photoIndex + 1} / ${observation.photoPaths.size}")
-                        TextButton(onClick = { photoIndex += 1 }, enabled = photoIndex < observation.photoPaths.lastIndex) { Text("次へ") }
+                        TextButton(colors = readableTextButtonColors(), onClick = { photoIndex += 1 }, enabled = photoIndex < observation.photoPaths.lastIndex) { Text("次へ") }
                     }
                 }
                 Text(formatDate(observation.dateMillis) + " " + formatTime(observation.dateMillis), modifier = Modifier.padding(top = 12.dp))
@@ -1315,7 +1359,7 @@ private fun ObservationDetailDialog(
                 if (ownerName.isNotBlank() && observation.isShared) Text("共有者：$ownerName")
                 Text(if (observation.locationPrivate) "場所の詳細は非公開です（${observation.prefecture}の県庁所在地）" else observation.place.ifBlank { "場所のメモなし" }, modifier = Modifier.padding(top = 8.dp))
                 Text("${mapPoint.latitude}, ${mapPoint.longitude}", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(
+                OutlinedButton(colors = readableOutlinedButtonColors(), 
                     onClick = onShowMap,
                     enabled = mapPoint.latitude.isFinite() && mapPoint.longitude.isFinite() &&
                         mapPoint.latitude in -90.0..90.0 && mapPoint.longitude in -180.0..180.0,
@@ -1328,17 +1372,17 @@ private fun ObservationDetailDialog(
                 if (observation.family.isNotBlank()) Text("科：${observation.family}")
                 if (observation.order.isNotBlank()) Text("目：${observation.order}")
                 if (observation.comment.isNotBlank()) Text(observation.comment, modifier = Modifier.padding(top = 8.dp))
-                OutlinedButton(onClick = {
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = {
                     val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${mapPoint.latitude},${mapPoint.longitude}")
                     context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("この地点をGoogleマップで確認") }
                 ObservationComments(observation, session, members, onProfileClick)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる", color = Color.White) } },
         dismissButton = {
             if (ownAccountId.isNotBlank() && observation.ownerAccountId.ifBlank { observation.localAccountId } == ownAccountId) {
-                TextButton(onClick = { onEditRelated(observation) }) { Text("編集", color = Color.White) }
+                TextButton(colors = readableTextButtonColors(), onClick = { onEditRelated(observation) }) { Text("編集", color = CardText) }
             }
         },
     )
@@ -1474,6 +1518,7 @@ private fun CommunityScreen(
     val syncPreferences = remember { context.getSharedPreferences("biodiary_observation_sync", Context.MODE_PRIVATE) }
     var status by remember(session?.accountId) { mutableStateOf(syncPreferences.getString("status_${session?.accountId}", "").orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    var busyAction by remember { mutableStateOf("") }
     var communityName by remember(session?.accountId) { mutableStateOf("コミュニティ") }
     var communityNameDraft by remember(session?.accountId) { mutableStateOf("") }
     var isCommunityAdmin by remember(session?.accountId) { mutableStateOf(false) }
@@ -1495,11 +1540,11 @@ private fun CommunityScreen(
         } else if (!session.communityMember) {
             Text("参加前でも地図と図鑑を利用できます。招待コードがあればコミュニティへ参加できます。",
                 modifier = Modifier.padding(top = 14.dp))
-            TextField(value = inviteCode, onValueChange = { inviteCode = it },
+            TextField(colors = readableTextFieldColors(), value = inviteCode, onValueChange = { inviteCode = it },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp), label = { Text("コミュニティの招待コード") },
                 singleLine = true)
-            Button(enabled = !busy && inviteCode.isNotBlank(), onClick = {
-                busy = true
+            Button(colors = readableButtonColors(), enabled = !busy && inviteCode.isNotBlank(), onClick = {
+                busy = true; busyAction = "join"
                 scope.launch {
                     runCatching { BiodiaryApi.joinCommunity(session, inviteCode) }
                         .onSuccess {
@@ -1512,15 +1557,15 @@ private fun CommunityScreen(
                         }.onFailure { status = it.message ?: "参加できませんでした" }
                     busy = false
                 }
-            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("参加する") }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("参加する", busy && busyAction == "join", "参加しています…") }
         } else {
             Text(communityName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
             if (isCommunityAdmin) {
                 Text("管理者", style = MaterialTheme.typography.labelSmall, color = CardText)
-                TextField(value = communityNameDraft, onValueChange = { communityNameDraft = it },
+                TextField(colors = readableTextFieldColors(), value = communityNameDraft, onValueChange = { communityNameDraft = it },
                     label = { Text("コミュニティ名") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                OutlinedButton(enabled = !busy && communityNameDraft.trim().length in 1..60, onClick = {
-                    busy = true
+                OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !busy && communityNameDraft.trim().length in 1..60, onClick = {
+                    busy = true; busyAction = "rename"
                     scope.launch {
                         runCatching { BiodiaryApi.renameCommunity(session, communityNameDraft) }
                             .onSuccess { settings ->
@@ -1530,10 +1575,10 @@ private fun CommunityScreen(
                             }.onFailure { status = it.message ?: "変更できませんでした" }
                         busy = false
                     }
-                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("コミュニティ名を変更") }
+                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("コミュニティ名を変更", busy && busyAction == "rename", "変更しています…") }
             }
-            Button(enabled = !busy, onClick = {
-                busy = true
+            Button(colors = readableButtonColors(), enabled = !busy, onClick = {
+                busy = true; busyAction = "sync"
                 scope.launch {
                     status = "新しい共有記録を確認しています…"
                     runCatching { onSync() }
@@ -1548,7 +1593,7 @@ private fun CommunityScreen(
                         }
                     busy = false
                 }
-            }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("共有記録を同期") }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { LoadingLabel("共有記録を同期", busy && busyAction == "sync", "同期しています…") }
             if (members.isEmpty()) {
                 Text("メンバーを読み込んでいます。", modifier = Modifier.padding(top = 14.dp))
             }
@@ -1604,6 +1649,7 @@ private fun PersonalScreen(
     var password by remember { mutableStateOf("") }
     var serverDisplayName by remember(profile.name) { mutableStateOf(profile.name) }
     var serverBusy by remember { mutableStateOf(false) }
+    var serverBusyAction by remember { mutableStateOf("") }
     var serverMessage by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
         SectionTitle("アカウント設定")
@@ -1624,7 +1670,7 @@ private fun PersonalScreen(
                         Text("🌿", fontSize = 36.sp)
                     }
                 }
-                TextButton(onClick = onPickAvatar) { Text("アイコンを選ぶ", color = Color.White) }
+                TextButton(colors = readableTextButtonColors(), onClick = onPickAvatar) { Text("アイコンを選ぶ", color = Color.White) }
                 if (session != null) {
                     val avatarStatus = when {
                         ownMember?.avatarUrl.isNullOrBlank() -> "アイコンはこのアカウントに保存されます"
@@ -1633,15 +1679,15 @@ private fun PersonalScreen(
                     }
                     Text(avatarStatus, style = MaterialTheme.typography.bodySmall, color = Color.White)
                     if (profile.avatarPath.isNotBlank()) {
-                        TextButton(onClick = onShareAvatar) { Text("アイコンを再保存", color = Color.White) }
+                        TextButton(colors = readableTextButtonColors(), onClick = onShareAvatar) { Text("アイコンを再保存", color = Color.White) }
                     }
                 }
-                TextField(value = name, onValueChange = { if (it.length <= 80) name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("アカウント名") }, singleLine = true)
-                TextField(value = profile.accountId, onValueChange = {}, readOnly = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("アカウントID") }, singleLine = true)
-                TextField(value = profile.loginName, onValueChange = {}, readOnly = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("ログインID") }, singleLine = true)
-                TextField(value = message, onValueChange = { message = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("みんなに一言") }, placeholder = { Text("自然観察についてなど") }, maxLines = 3)
+                TextField(colors = readableTextFieldColors(), value = name, onValueChange = { if (it.length <= 80) name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("アカウント名") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = profile.accountId, onValueChange = {}, readOnly = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("アカウントID") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = profile.loginName, onValueChange = {}, readOnly = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("ログインID") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = message, onValueChange = { message = it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("みんなに一言") }, placeholder = { Text("自然観察についてなど") }, maxLines = 3)
                 Text("登録日時：${formatDate(profile.registeredAt)}", style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.align(Alignment.Start).padding(top = 12.dp))
-                Button(
+                Button(colors = readableButtonColors(), 
                     onClick = {
                         val updatedProfile = profile.copy(name = name.trim().ifBlank { "自然観察者" }, message = message.trim())
                         val activeSession = session
@@ -1660,8 +1706,8 @@ private fun PersonalScreen(
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 ) { Text("プロフィールを保存") }
-                OutlinedButton(enabled = !serverBusy, onClick = {
-                    serverBusy = true
+                OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
+                    serverBusy = true; serverBusyAction = "logout"
                     scope.launch {
                         runCatching { BiodiaryApi.logout(session) }
                         BiodiarySessionStore.clear(context)
@@ -1669,7 +1715,7 @@ private fun PersonalScreen(
                         serverMessage = "ログアウトしました。端末内の観察記録は残っています。"
                         serverBusy = false
                     }
-                }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("ログアウト") }
+                }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { LoadingLabel("ログアウト", serverBusy && serverBusyAction == "logout", "ログアウト中…") }
             }
         }
         }
@@ -1678,19 +1724,19 @@ private fun PersonalScreen(
                 colors = CardDefaults.cardColors(containerColor = PanelGreen, contentColor = Color.White)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("ログイン・アカウント作成", style = MaterialTheme.typography.titleMedium)
-                    TextField(value = loginName, onValueChange = { loginName = it },
+                    TextField(colors = readableTextFieldColors(), value = loginName, onValueChange = { loginName = it },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         label = { Text("ログインID（英数字で3文字以上）") }, singleLine = true)
-                    TextField(value = password, onValueChange = { password = it },
+                    TextField(colors = readableTextFieldColors(), value = password, onValueChange = { password = it },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         label = { Text("パスワード（12文字以上）") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation())
-                    TextField(value = serverDisplayName, onValueChange = { if (it.length <= 80) serverDisplayName = it },
+                    TextField(colors = readableTextFieldColors(), value = serverDisplayName, onValueChange = { if (it.length <= 80) serverDisplayName = it },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         label = { Text("アカウント名（新規作成時）") }, singleLine = true)
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !serverBusy, onClick = {
-                            serverBusy = true
+                        Button(colors = readableButtonColors(), enabled = !serverBusy, onClick = {
+                            serverBusy = true; serverBusyAction = "login"
                             scope.launch {
                                 runCatching { BiodiaryApi.login(serverUrl, loginName, password) }
                                     .onSuccess { response ->
@@ -1705,9 +1751,9 @@ private fun PersonalScreen(
                                     }.onFailure { serverMessage = it.message ?: "ログインできませんでした" }
                                 serverBusy = false
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("ログイン") }
-                        OutlinedButton(enabled = !serverBusy, onClick = {
-                            serverBusy = true
+                        }, modifier = Modifier.weight(1f)) { LoadingLabel("ログイン", serverBusy && serverBusyAction == "login", "ログイン中…") }
+                        OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
+                            serverBusy = true; serverBusyAction = "register"
                             scope.launch {
                                 runCatching { BiodiaryApi.register(serverUrl, loginName, password, serverDisplayName) }
                                     .onSuccess { response ->
@@ -1722,19 +1768,19 @@ private fun PersonalScreen(
                                     }.onFailure { serverMessage = it.message ?: "作成できませんでした" }
                                 serverBusy = false
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("作成") }
+                        }, modifier = Modifier.weight(1f)) { LoadingLabel("作成", serverBusy && serverBusyAction == "register", "作成中…") }
                     }
-                    TextField(value = serverUrl, onValueChange = { serverUrl = it },
+                    TextField(colors = readableTextFieldColors(), value = serverUrl, onValueChange = { serverUrl = it },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         label = { Text("CloudflareのAPI URL（https://...）") }, singleLine = true)
-                    OutlinedButton(enabled = !serverBusy, onClick = {
-                        serverBusy = true
+                    OutlinedButton(colors = readableOutlinedButtonColors(), enabled = !serverBusy, onClick = {
+                        serverBusy = true; serverBusyAction = "check"
                         scope.launch {
                             val result = runCatching { BiodiaryApi.status(serverUrl) }
                             serverMessage = result.fold({ "接続できました：$it" }, { it.message ?: "接続できませんでした" })
                             serverBusy = false
                         }
-                    }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("接続確認") }
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { LoadingLabel("接続確認", serverBusy && serverBusyAction == "check", "確認しています…") }
                     if (serverMessage.isNotBlank())
                         Text(serverMessage, style = MaterialTheme.typography.bodySmall, color = Color.White,
                             modifier = Modifier.padding(top = 8.dp))
@@ -1763,7 +1809,7 @@ private fun PersonalScreen(
                 Text("Android版をダウンロード", style = MaterialTheme.typography.titleMedium)
                 Text("公開中の最新版APKをダウンロードできます。", style = MaterialTheme.typography.bodySmall,
                     color = Color.White, modifier = Modifier.padding(top = 5.dp))
-                Button(onClick = {
+                Button(colors = readableButtonColors(), onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://biodiary-album.pages.dev/Biodiary-latest.apk")))
                 }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
@@ -1892,8 +1938,8 @@ private fun ObservationEditor(
                     }
                 }
                 Row {
-                    TextButton(onClick = { additionalPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = photoUris.size < 4) { Text("写真を追加") }
-                    TextButton(onClick = {
+                    TextButton(colors = readableTextButtonColors(), onClick = { additionalPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = photoUris.size < 4) { Text("写真を追加") }
+                    TextButton(colors = readableTextButtonColors(), onClick = {
                         val directory = File(context.cacheDir, "camera").apply { mkdirs() }
                         val file = File(directory, "${UUID.randomUUID()}.jpg").apply { createNewFile() }
                         additionalCameraUri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -1901,15 +1947,15 @@ private fun ObservationEditor(
                     }, enabled = photoUris.size < 4) { Text("撮影") }
                 }
                 Row {
-                    TextButton(onClick = { cropPhotoIndex = activePhotoIndex }) { Text("トリミング") }
-                    TextButton(onClick = {
+                    TextButton(colors = readableTextButtonColors(), onClick = { cropPhotoIndex = activePhotoIndex }) { Text("トリミング") }
+                    TextButton(colors = readableTextButtonColors(), onClick = {
                         photoUris.removeAt(activePhotoIndex)
                         activePhotoIndex = activePhotoIndex.coerceAtMost(photoUris.lastIndex)
                     }, enabled = photoUris.size > 1) { Text("この写真を外す", color = Color(0xFFFF9B9B)) }
                 }
                 if (photoMessage.isNotBlank()) Text(photoMessage, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(10.dp))
-                TextField(
+                TextField(colors = readableTextFieldColors(), 
                     value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("生きものの名前") }, placeholder = { Text("例：アゲハチョウ") }, singleLine = true,
                 )
@@ -1919,7 +1965,7 @@ private fun ObservationEditor(
                     Text(taxonomyMessage, style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(top = 4.dp))
                 }
                 taxonomyCandidates.forEach { candidate ->
-                    TextButton(
+                    TextButton(colors = readableTextButtonColors(), 
                         onClick = {
                             taxonomyScope.launch {
                                 taxonomyLoading = true
@@ -1947,27 +1993,27 @@ private fun ObservationEditor(
                         }
                     }
                 }
-                TextField(
+                TextField(colors = readableTextFieldColors(), 
                     value = place, onValueChange = { place = it }, modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
                     label = { Text("場所のメモ（任意）") }, placeholder = { Text("例：井の頭公園") }, singleLine = true,
                 )
-                TextField(
+                TextField(colors = readableTextFieldColors(), 
                     value = comment, onValueChange = { comment = it }, modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
                     label = { Text("ひとことコメント（任意）") }, placeholder = { Text("見つけたときの様子など") }, maxLines = 3,
                 )
                 Text("分類（任意）", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
                 Text("GBIFの分類データをオンライン検索します。候補を選んだ後も各欄は編集できます。", style = MaterialTheme.typography.labelSmall, color = MutedWhite)
-                TextField(value = species, onValueChange = { species = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種（和名）") }, singleLine = true)
-                TextField(value = speciesScientificName, onValueChange = { speciesScientificName = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種の学名") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = species, onValueChange = { species = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種（和名）") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = speciesScientificName, onValueChange = { speciesScientificName = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("種の学名") }, singleLine = true)
                 Text("種との関係", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(top = 6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf<SpeciesRelation?>(null) + SpeciesRelation.entries) { relation ->
                         FilterChip(selected = speciesRelation == relation, onClick = { speciesRelation = relation }, label = { Text(relation?.label ?: "なし") })
                     }
                 }
-                TextField(value = genus, onValueChange = { genus = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("属") }, singleLine = true)
-                TextField(value = family, onValueChange = { family = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("科") }, singleLine = true)
-                TextField(value = order, onValueChange = { order = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("目") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = genus, onValueChange = { genus = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("属") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = family, onValueChange = { family = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("科") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = order, onValueChange = { order = it }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("目") }, singleLine = true)
                 Text("タググループ", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
                 Text("ジャンル（必須）", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(top = 6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2017,7 +2063,7 @@ private fun ObservationEditor(
                 tagGroups.forEach { group ->
                     Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(group.name, style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { addTagGroup = group }) { Text("＋ タグ") }
+                        TextButton(colors = readableTextButtonColors(), onClick = { addTagGroup = group }) { Text("＋ タグ") }
                     }
                     if (group.tags.isEmpty()) {
                         Text("タグがありません。＋ タグから追加できます", style = MaterialTheme.typography.labelSmall, color = MutedWhite)
@@ -2046,7 +2092,7 @@ private fun ObservationEditor(
                 Text("名前は手入力できます。入力した名前から分類候補を検索します。", style = MaterialTheme.typography.bodySmall, color = MutedWhite, modifier = Modifier.padding(top = 5.dp))
                 Spacer(Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
+                    OutlinedButton(colors = readableOutlinedButtonColors(), 
                         onClick = {
                             val current = Calendar.getInstance().apply { timeInMillis = dateMillis }
                             DatePickerDialog(context, { _, year, month, day ->
@@ -2060,7 +2106,7 @@ private fun ObservationEditor(
                         },
                         modifier = Modifier.weight(1f),
                     ) { Text(formatDate(dateMillis), maxLines = 1) }
-                    OutlinedButton(
+                    OutlinedButton(colors = readableOutlinedButtonColors(), 
                         onClick = {
                             val current = Calendar.getInstance().apply { timeInMillis = dateMillis }
                             TimePickerDialog(context, { _, hour, minute ->
@@ -2079,7 +2125,7 @@ private fun ObservationEditor(
                 Text("季節：${Season.fromDate(dateMillis).label}", style = MaterialTheme.typography.bodySmall, color = MutedWhite)
                 Spacer(Modifier.height(6.dp))
                 Text(if (location == null) "場所を地図でタップして指定してください" else "場所をタップして調整できます", style = MaterialTheme.typography.bodySmall, color = MutedWhite)
-                OutlinedButton(
+                OutlinedButton(colors = readableOutlinedButtonColors(), 
                     onClick = {
                         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -2088,13 +2134,13 @@ private fun ObservationEditor(
                     },
                     enabled = !locationBusy,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                ) { Text(if (locationBusy) "現在地を取得中…" else "現在地を取得") }
+                ) { LoadingLabel("現在地を取得", locationBusy, "現在地を取得中…") }
                 if (locationMessage.isNotBlank()) {
                     Text(locationMessage, style = MaterialTheme.typography.labelSmall, color = MutedWhite)
                 }
                 LocationPickerMap(location = location, onLocationChange = { location = it })
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Checkbox(checked = locationPrivate, onCheckedChange = { locationPrivate = it })
+                    Checkbox(colors = readableCheckboxColors(), checked = locationPrivate, onCheckedChange = { locationPrivate = it })
                     Text("場所の詳細を非公開にする")
                 }
                 if (locationPrivate) {
@@ -2103,7 +2149,7 @@ private fun ObservationEditor(
                         Text("保存するには都道府県を選んでください。", color = CardText, style = MaterialTheme.typography.bodySmall)
                     }
                     Box {
-                        OutlinedButton(onClick = { prefectureMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { prefectureMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
                             Text(prefecture.ifBlank { "都道府県を選ぶ（必須）" })
                         }
                         DropdownMenu(expanded = prefectureMenuOpen, onDismissRequest = { prefectureMenuOpen = false }) {
@@ -2122,7 +2168,7 @@ private fun ObservationEditor(
             }
         },
         confirmButton = {
-            Button(onClick = {
+            Button(colors = readableButtonColors(), onClick = {
                 if (locationPrivate && prefecture.isBlank()) {
                     prefectureMenuOpen = true
                 } else location?.let { point ->
@@ -2158,7 +2204,7 @@ private fun ObservationEditor(
                 }
             }, enabled = name.isNotBlank() && category != null && location != null) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
     )
     cropPhotoIndex?.let { index ->
         PhotoCropDialog(
@@ -2194,11 +2240,11 @@ private fun CreateTagGroupDialog(onDismiss: () -> Unit, onCreate: (String) -> Un
         text = {
             Column {
                 Text("季節や類と同じ階層のグループを作ります。")
-                TextField(value = name, onValueChange = { name = it }, label = { Text("グループ名") }, placeholder = { Text("例：観察場所") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = name, onValueChange = { name = it }, label = { Text("グループ名") }, placeholder = { Text("例：観察場所") }, singleLine = true)
             }
         },
-        confirmButton = { Button(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("作成") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
+        confirmButton = { Button(colors = readableButtonColors(), onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("作成") } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
     )
 }
 
@@ -2212,7 +2258,7 @@ private fun AddTagDialog(groupName: String, onDismiss: () -> Unit, onCreate: (Ta
         title = { Text("「$groupName」にタグを追加") },
         text = {
             Column {
-                TextField(value = name, onValueChange = { name = it }, label = { Text("タグ名") }, placeholder = { Text("例：公園") }, singleLine = true)
+                TextField(colors = readableTextFieldColors(), value = name, onValueChange = { name = it }, label = { Text("タグ名") }, placeholder = { Text("例：公園") }, singleLine = true)
                 Text("色", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 12.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                     items(palette) { color ->
@@ -2228,8 +2274,8 @@ private fun AddTagDialog(groupName: String, onDismiss: () -> Unit, onCreate: (Ta
                 }
             }
         },
-        confirmButton = { Button(onClick = { onCreate(TagDefinition(name.trim(), colorHex)) }, enabled = name.isNotBlank()) { Text("追加") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
+        confirmButton = { Button(colors = readableButtonColors(), onClick = { onCreate(TagDefinition(name.trim(), colorHex)) }, enabled = name.isNotBlank()) { Text("追加") } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("キャンセル", color = Color.White) } },
     )
 }
 
@@ -2258,13 +2304,13 @@ private fun TagManagementDialog(
                                 border = BorderStroke(1.dp, tint),
                             )
                             Spacer(Modifier.width(8.dp))
-                            TextButton(onClick = { onDeleteTag(tag) }) { Text("削除", color = Color.White) }
+                            TextButton(colors = readableTextButtonColors(), onClick = { onDeleteTag(tag) }) { Text("削除", color = Color.White) }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる") } },
     )
 }
 

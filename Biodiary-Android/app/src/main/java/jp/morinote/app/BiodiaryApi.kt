@@ -22,6 +22,11 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class BiodiarySession(val baseUrl: String, val token: String, val accountId: String, val displayName: String, val communityMember: Boolean = false)
+// 共有記録の新着の確認結果。neverSynced はまだ一度も同期していない（自動で同期する）
+data class SharedUpdateCheck(val neverSynced: Boolean, val changed: Int, val more: Boolean, val deleted: Int) {
+    val pending: Boolean get() = changed > 0 || deleted > 0
+}
+
 data class ObservationSyncResult(val observations: List<Observation>, val changedCount: Int, val photoCount: Int, val failedPhotos: Int)
 
 object BiodiarySessionStore {
@@ -353,6 +358,29 @@ object BiodiaryApi {
 
     suspend fun deleteObservation(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
         request(session.baseUrl, "/api/v1/observations/$id", "DELETE", token = session.token)
+    }
+
+    // 前回の同期以降に更新された投稿の文字情報だけを問い合わせ（写真は落とさない）、新着の件数を数える
+    suspend fun checkSharedUpdates(context: Context, session: BiodiarySession): SharedUpdateCheck = withContext(Dispatchers.IO) {
+        val limit = 50
+        val preferences = context.getSharedPreferences("biodiary_observation_sync", Context.MODE_PRIVATE)
+        val since = preferences.getLong("cursor_${session.accountId}", 0).coerceAtLeast(0)
+        if (since <= 0) return@withContext SharedUpdateCheck(neverSynced = true, changed = 0, more = false, deleted = 0)
+        val page = request(session.baseUrl, "/api/v1/observations?limit=$limit&offset=0&since=$since", token = session.token)
+        val local = ObservationStore.load(context).associateBy { it.id }
+        val batch = page.optJSONArray("observations") ?: JSONArray()
+        val changed = (0 until batch.length()).count { index ->
+            val item = batch.optJSONObject(index) ?: return@count false
+            val prior = local[item.optString("id")]
+            val owner = item.optJSONObject("owner")?.optString("accountId").orEmpty()
+            if (prior != null && owner == session.accountId) false
+            else prior == null || prior.remoteUpdatedAt != item.optLong("updatedAt", 0)
+        }
+        val visibleIds = page.optJSONArray("visibleIds")?.let { ids -> (0 until ids.length()).map { ids.optString(it) }.toSet() }
+        val deleted = visibleIds?.let { ids ->
+            local.values.count { it.ownerAccountId.isNotBlank() && it.ownerAccountId != session.accountId && it.id !in ids }
+        } ?: 0
+        SharedUpdateCheck(neverSynced = false, changed = changed, more = batch.length() == limit && changed == limit, deleted = deleted)
     }
 
     suspend fun syncObservations(context: Context, session: BiodiarySession): ObservationSyncResult = withContext(Dispatchers.IO) {

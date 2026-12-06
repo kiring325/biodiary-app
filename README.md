@@ -4,7 +4,7 @@ Biodiary は、身近な生きものの写真に撮影場所や分類情報を�
 
 - 公開サイト（ブラウザ版）：[https://biodiary-album.pages.dev/](https://biodiary-album.pages.dev/)
 - **見学用リンク：[https://biodiary-album.pages.dev/?guest](https://biodiary-album.pages.dev/?guest)**（閲覧専用の見学用アカウントで自動的にログインし、生物部コミュニティの記録を見られます）
-- 現在のバージョン：ver0.1.4（2026 年 12 月公開）
+- 現在のバージョン：ver0.1.5（2026 年 12 月公開）
 
 ---
 
@@ -168,6 +168,7 @@ python3 -m unittest discover -s tests
 | ver0.1.3 | 2026 年 10 月 11 日 | コメント・いいね・通知、プロフィールカード、初回ガイド |
 | — | 2026 年 11 月 | 複数コミュニティへの対応 |
 | ver0.1.4 | 2026 年 12 月 5 日 | 見学専用アカウントと見学用リンク、共通定義の一元管理（季節の色などを両版で統一） |
+| ver0.1.5 | 2026 年 12 月 6 日 | 共有記録の新着のお知らせと初回の自動同期、通信中の表示、ブラウザ版の絞り込みを Android 版にそろえる、Android 版の見やすさの改善 |
 
 詳細は [CHANGELOG.md](CHANGELOG.md) を参照してください。
 

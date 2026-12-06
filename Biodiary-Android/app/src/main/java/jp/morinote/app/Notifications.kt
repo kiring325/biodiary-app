@@ -122,8 +122,8 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                 } else {
                     Text("未読${totalUnread}件", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = !busy, onClick = { scope.launch { load() } }) { Text("更新") }
-                        TextButton(enabled = !busy && ((unread > 0 && newest > 0) || announcementUnread > 0), onClick = {
+                        TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = { scope.launch { load() } }) { Text("更新") }
+                        TextButton(colors = readableTextButtonColors(), enabled = !busy && ((unread > 0 && newest > 0) || announcementUnread > 0), onClick = {
                             scope.launch {
                                 busy = true; error = ""
                                 val snapshot = newest
@@ -138,7 +138,7 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                             }
                         }) { Text("すべて既読にする") }
                     }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color.White)
                     if (error.isNotBlank()) Text(error, color = Color(0xFFFF9B9B), style = MaterialTheme.typography.bodySmall)
                     if (loaded && rows.isEmpty() && announcements.isEmpty() && !busy) Text("通知はまだありません。")
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 410.dp)) {
@@ -216,12 +216,12 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                             HorizontalDivider(color = Color.White.copy(alpha = .12f))
                         }
                         if (before != null) item {
-                            TextButton(enabled = !busy, onClick = { scope.launch { load(before) } }, modifier = Modifier.fillMaxWidth()) { Text("以前の通知を読み込む") }
+                            TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = { scope.launch { load(before) } }, modifier = Modifier.fillMaxWidth()) { Text("以前の通知を読み込む") }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = { open = false }) { Text("閉じる") } },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = { open = false }) { Text("閉じる") } },
     )
 }
