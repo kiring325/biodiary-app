@@ -184,6 +184,28 @@ def initialize_database() -> None:
                 read_at INTEGER NOT NULL,
                 PRIMARY KEY(announcement_id, account_id)
             );
+            -- 定点調査の地点。記録は ID だけを持つ（共有していない記録は端末にしかないため）。
+            -- visibility は今は 'private' だけ。あとでコミュニティと共有できるようにするための欄
+            CREATE TABLE IF NOT EXISTS survey_spots (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                memo TEXT NOT NULL DEFAULT '',
+                latitude REAL,
+                longitude REAL,
+                visibility TEXT NOT NULL DEFAULT 'private',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS survey_spots_owner ON survey_spots(owner_id, created_at);
+            -- 地点に入れた記録。共有を始めたときに誰が入れたか分かるよう、入れた人も残す
+            CREATE TABLE IF NOT EXISTS survey_spot_records (
+                spot_id TEXT NOT NULL REFERENCES survey_spots(id) ON DELETE CASCADE,
+                observation_id TEXT NOT NULL,
+                added_by TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY(spot_id, observation_id)
+            );
             """
         )
         account_columns = {row["name"] for row in connection.execute("PRAGMA table_info(accounts)")}
@@ -387,6 +409,12 @@ def signed_request_allowed(account: sqlite3.Row) -> bool:
         return bool(member and member["community_joined"] and member["community_id"] == (account["community_id"] or "default"))
     if path == "/api/v1/tag-groups":
         return method in ("GET", "PUT")
+    if path == "/api/v1/survey-spots":
+        return method in ("GET", "POST")
+    if re.fullmatch(r"/api/v1/survey-spots/[A-Za-z0-9_-]{1,80}", path):
+        return method in ("PATCH", "DELETE")
+    if re.fullmatch(r"/api/v1/survey-spots/[A-Za-z0-9_-]{1,80}/records/[A-Za-z0-9_-]{1,80}", path):
+        return method in ("PUT", "DELETE")
     if path == "/api/v1/observations":
         return method in ("GET", "POST")
     if re.fullmatch(r"/api/v1/observations/[A-Za-z0-9_-]{1,80}", path):
@@ -1281,6 +1309,126 @@ def observation_likes(observation_id: str):
                            ("like:" + observation_id + ":" + g.account["id"], g.account["id"]))
         connection.commit()
     return jsonify(reaction=like_state(connection, row))
+
+
+# ---- 定点調査の地点 ----
+SURVEY_SPOT_LIMIT = 200
+SURVEY_RECORD_LIMIT = 5000
+SURVEY_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
+
+def survey_spot_json(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    ids = [item["observation_id"] for item in connection.execute(
+        "SELECT observation_id FROM survey_spot_records WHERE spot_id = ? ORDER BY added_at, observation_id", (row["id"],))]
+    return {"id": row["id"], "name": row["name"], "memo": row["memo"],
+            "latitude": row["latitude"], "longitude": row["longitude"], "visibility": row["visibility"],
+            "createdAt": row["created_at"], "updatedAt": row["updated_at"], "observationIds": ids}
+
+
+def validate_survey_spot(payload: Any, partial: bool) -> dict[str, Any] | None:
+    """地点の名前・メモ・位置を確かめる。partial のときは送られた項目だけを返す。"""
+    if not isinstance(payload, dict):
+        return None
+    result: dict[str, Any] = {}
+    if "name" in payload or not partial:
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
+            return None
+        result["name"] = name.strip()
+    if "memo" in payload:
+        memo = payload.get("memo")
+        if not isinstance(memo, str) or len(memo) > 500:
+            return None
+        result["memo"] = memo.strip()
+    if "latitude" in payload or "longitude" in payload:
+        latitude, longitude = payload.get("latitude"), payload.get("longitude")
+        if latitude is None and longitude is None:
+            result["latitude"] = result["longitude"] = None
+        else:
+            if isinstance(latitude, bool) or isinstance(longitude, bool) or not isinstance(latitude, (int, float)) \
+                    or not isinstance(longitude, (int, float)) or not (-90 <= latitude <= 90) or not (-180 <= longitude <= 180):
+                return None
+            result["latitude"], result["longitude"] = float(latitude), float(longitude)
+    return result
+
+
+def own_survey_spot(connection: sqlite3.Connection, spot_id: str) -> sqlite3.Row | None:
+    return connection.execute("SELECT * FROM survey_spots WHERE id = ? AND owner_id = ?", (spot_id, g.account["id"])).fetchone()
+
+
+@app.route("/api/v1/survey-spots", methods=["GET", "POST"])
+@require_account
+def survey_spots():
+    connection = get_db()
+    if request.method == "GET":
+        rows = connection.execute("SELECT * FROM survey_spots WHERE owner_id = ? ORDER BY created_at, id", (g.account["id"],)).fetchall()
+        return jsonify(spots=[survey_spot_json(connection, row) for row in rows])
+    payload = request.get_json(silent=True)
+    values = validate_survey_spot(payload, partial=False)
+    if values is None:
+        return json_error("地点の名前（40文字まで）・メモ（500文字まで）・位置を確認してください", 400)
+    spot_id = payload.get("id") or secrets.token_hex(12)
+    if not isinstance(spot_id, str) or not SURVEY_ID.fullmatch(spot_id):
+        return json_error("地点のIDが正しくありません", 400)
+    count = connection.execute("SELECT COUNT(*) FROM survey_spots WHERE owner_id = ?", (g.account["id"],)).fetchone()[0]
+    if count >= SURVEY_SPOT_LIMIT:
+        return json_error(f"地点は{SURVEY_SPOT_LIMIT}か所までです", 400)
+    now = int(time.time() * 1000)
+    try:
+        connection.execute(
+            """INSERT INTO survey_spots(id, owner_id, name, memo, latitude, longitude, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (spot_id, g.account["id"], values["name"], values.get("memo", ""), values.get("latitude"), values.get("longitude"), now, now))
+        connection.commit()
+    except sqlite3.IntegrityError:
+        return json_error("同じIDの地点がすでにあります", 409)
+    return jsonify(spot=survey_spot_json(connection, own_survey_spot(connection, spot_id))), 201
+
+
+@app.route("/api/v1/survey-spots/<spot_id>", methods=["PATCH", "DELETE"])
+@require_account
+def survey_spot_detail(spot_id: str):
+    connection = get_db()
+    row = own_survey_spot(connection, spot_id)
+    if row is None:
+        return json_error("地点が見つかりません", 404)
+    if request.method == "DELETE":
+        connection.execute("DELETE FROM survey_spots WHERE id = ?", (spot_id,))
+        connection.commit()
+        return jsonify(deleted=True)
+    values = validate_survey_spot(request.get_json(silent=True), partial=True)
+    if values is None:
+        return json_error("地点の名前（40文字まで）・メモ（500文字まで）・位置を確認してください", 400)
+    if values:
+        columns = ", ".join(f"{name} = ?" for name in values)
+        connection.execute(f"UPDATE survey_spots SET {columns}, updated_at = ? WHERE id = ?",
+                           (*values.values(), int(time.time() * 1000), spot_id))
+        connection.commit()
+    return jsonify(spot=survey_spot_json(connection, own_survey_spot(connection, spot_id)))
+
+
+@app.route("/api/v1/survey-spots/<spot_id>/records/<observation_id>", methods=["PUT", "DELETE"])
+@require_account
+def survey_spot_record(spot_id: str, observation_id: str):
+    connection = get_db()
+    if own_survey_spot(connection, spot_id) is None:
+        return json_error("地点が見つかりません", 404)
+    if not SURVEY_ID.fullmatch(observation_id):
+        return json_error("記録のIDが正しくありません", 400)
+    now = int(time.time() * 1000)
+    if request.method == "PUT":
+        count = connection.execute("SELECT COUNT(*) FROM survey_spot_records WHERE spot_id = ?", (spot_id,)).fetchone()[0]
+        if count >= SURVEY_RECORD_LIMIT:
+            return json_error(f"1か所に入れられる記録は{SURVEY_RECORD_LIMIT}件までです", 400)
+        connection.execute(
+            """INSERT INTO survey_spot_records(spot_id, observation_id, added_by, added_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(spot_id, observation_id) DO NOTHING""",
+            (spot_id, observation_id, g.account["id"], now))
+    else:
+        connection.execute("DELETE FROM survey_spot_records WHERE spot_id = ? AND observation_id = ?", (spot_id, observation_id))
+    connection.execute("UPDATE survey_spots SET updated_at = ? WHERE id = ?", (now, spot_id))
+    connection.commit()
+    return jsonify(spot=survey_spot_json(connection, own_survey_spot(connection, spot_id)))
 
 
 @app.get("/api/v1/observations/<observation_id>/photo")
