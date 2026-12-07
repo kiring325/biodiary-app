@@ -1670,7 +1670,8 @@ private fun ObservationDetailDialog(
                         TextButton(colors = readableTextButtonColors(), onClick = { photoIndex += 1 }, enabled = photoIndex < observation.photoPaths.lastIndex) { Text("次へ") }
                     }
                 }
-                Text(formatDate(observation.dateMillis) + " " + formatTime(observation.dateMillis), modifier = Modifier.padding(top = 12.dp))
+                Text("撮影：" + formatDate(observation.dateMillis) + " " + formatTime(observation.dateMillis), modifier = Modifier.padding(top = 12.dp))
+                if (observation.postedAt > 0) Text("投稿：" + formatDate(observation.postedAt) + " " + formatTime(observation.postedAt), style = MaterialTheme.typography.bodySmall)
                 Text("${observation.category.label} · ${observation.season.label} · ${TimeBand.fromDate(observation.dateMillis).label}")
                 if (ownerName.isNotBlank() && observation.isShared) Text("共有者：$ownerName")
                 Text(if (observation.locationPrivate) "場所の詳細は非公開です（${observation.prefecture}の県庁所在地）" else observation.place.ifBlank { "場所のメモなし" }, modifier = Modifier.padding(top = 8.dp))
