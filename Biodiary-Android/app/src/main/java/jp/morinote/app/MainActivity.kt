@@ -1511,6 +1511,14 @@ private fun CatalogScreen(
     onObservationClick: (String) -> Unit,
 ) {
     var sort by remember { mutableStateOf(CatalogSort.NEWEST) }
+    // 畳んだジャンル（分類名だけを表示する）。次に開いたときも同じ状態にする
+    val context = LocalContext.current
+    val catalogPreferences = remember { context.getSharedPreferences("biodiary_catalog", Context.MODE_PRIVATE) }
+    var collapsed by remember { mutableStateOf(catalogPreferences.getStringSet("collapsed", emptySet()).orEmpty().toSet()) }
+    fun saveCollapsed(value: Set<String>) {
+        collapsed = value
+        catalogPreferences.edit().putStringSet("collapsed", value).apply()
+    }
     val visible = if (selectedOwners.isEmpty()) observations else observations.filter {
         it.isShared && it.ownerAccountId in selectedOwners
     }
@@ -1557,6 +1565,14 @@ private fun CatalogScreen(
                 items(CatalogSort.entries) { choice ->
                     FilterChip(selected = sort == choice, onClick = { sort = choice }, label = { Text(choice.label) })
                 }
+                item {
+                    val allCollapsed = LifeCategory.entries.all { it.name in collapsed }
+                    FilterChip(
+                        selected = false,
+                        onClick = { saveCollapsed(if (allCollapsed) emptySet() else LifeCategory.entries.map { it.name }.toSet()) },
+                        label = { Text(if (allCollapsed) "すべて開く" else "すべて畳む") },
+                    )
+                }
             }
         }
         if (visible.isEmpty()) {
@@ -1564,15 +1580,34 @@ private fun CatalogScreen(
                 Text("観察を記録すると、ここに図鑑ができます。", modifier = Modifier.padding(16.dp))
             }
         }
-        LifeCategory.entries.forEach { category ->
+        // まだ記録のないジャンルも見出しを出す（旧記録のジャンルは記録があるときだけ）
+        LifeCategory.entries.filter { category ->
+            category in LifeCategory.selectableEntries || entries.any { it.representative.category == category }
+        }.forEach { category ->
             val categoryEntries = entries.filter { it.representative.category == category }
-            if (categoryEntries.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+            val isCollapsed = category.name in collapsed
+            item(span = { GridItemSpan(maxLineSpan) }, key = "header:${category.name}") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable { saveCollapsed(if (isCollapsed) collapsed - category.name else collapsed + category.name) }
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(category.color))
                     Text(category.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 7.dp, top = 13.dp, bottom = 2.dp))
+                        modifier = Modifier.padding(start = 7.dp))
+                    Text("${categoryEntries.size}種", style = MaterialTheme.typography.labelSmall, color = MutedWhite,
+                        modifier = Modifier.padding(start = 7.dp).weight(1f))
+                    Text(if (isCollapsed) "▸ 開く" else "▾ 畳む", style = MaterialTheme.typography.labelSmall, color = MutedWhite)
                 }
             }
-            gridItems(categoryEntries, key = { "${category.name}:${it.name}" }) { entry ->
+            if (!isCollapsed && categoryEntries.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "empty:${category.name}") {
+                    Text("まだ記録がありません", style = MaterialTheme.typography.bodySmall, color = MutedWhite,
+                        modifier = Modifier.padding(start = 24.dp, bottom = 4.dp))
+                }
+            }
+            if (!isCollapsed) gridItems(categoryEntries, key = { "${category.name}:${it.name}" }) { entry ->
                     val latest = entry.representative
                     Column(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
