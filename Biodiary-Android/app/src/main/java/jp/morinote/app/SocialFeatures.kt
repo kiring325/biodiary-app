@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +117,48 @@ internal fun ObservationLikes(observation: Observation, session: BiodiarySession
                 Text(if (error.isNotBlank()) "再取得" else count.toString(), fontSize = 11.sp)
             }
         }
+}
+
+// 推し写真：自分の記録にはいいねできない代わりに、☆で「推す」。ほかの人の推し写真には★の印だけ出す。
+// サーバーにある記録（共有したことのある記録）はサーバーにも保存し、ほかの人の並べ方にも効くようにする
+@Composable
+internal fun ObservationOshi(observation: Observation, session: BiodiarySession?, ownAccountId: String,
+    onChanged: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val own = observation.ownedBy(ownAccountId)
+    if (!own && !observation.oshi) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var oshi by remember(observation.id) { mutableStateOf(observation.oshi) }
+    var busy by remember(observation.id) { mutableStateOf(false) }
+    val label = if (!own) "投稿した人の推し写真" else if (oshi) "推し写真です。タップして推すのをやめる" else "タップしてこの写真を推す"
+    Button(onClick = {
+        if (busy || !own) return@Button
+        val next = !oshi
+        scope.launch {
+            busy = true
+            runCatching {
+                val onServer = session != null && observation.ownerAccountId == session.accountId
+                if (onServer) BiodiaryApi.setOshi(session!!, observation.id, next).optBoolean("oshi", next) else next
+            }.onSuccess { saved ->
+                oshi = saved
+                onChanged(saved)
+                Toast.makeText(context, if (saved) "推し写真にしました" else "推すのをやめました", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, it.message ?: "推しを変更できませんでした", Toast.LENGTH_SHORT).show()
+            }
+            busy = false
+        }
+    }, enabled = own && !busy, shape = CircleShape,
+        contentPadding = PaddingValues(0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (oshi) SocialGold else Color.White.copy(alpha = .4f)),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xEB181A14), contentColor = SocialGold,
+            disabledContainerColor = Color(0xF229301A), disabledContentColor = SocialGold),
+        modifier = modifier.size(56.dp).semantics { contentDescription = label }) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (oshi) "★" else "☆", fontSize = 22.sp)
+            Text(if (oshi) "推し" else "推す", fontSize = 11.sp)
+        }
+    }
 }
 
 @Composable

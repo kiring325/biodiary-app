@@ -46,6 +46,7 @@ object ObservationStore {
                     postedAt = item.optLong("postedAt", item.getLong("dateMillis")),
                     likeCount = item.optInt("likeCount", 0).coerceAtLeast(0),
                     likedByMe = item.optBoolean("likedByMe", false),
+                    oshi = item.optBoolean("oshi", false),
                     remoteUpdatedAt = item.optLong("remoteUpdatedAt", 0),
                     latitude = item.getDouble("latitude"),
                     longitude = item.getDouble("longitude"),
@@ -166,6 +167,7 @@ object ObservationStore {
                 put("postedAt", item.postedAt)
                 put("likeCount", item.likeCount)
                 put("likedByMe", item.likedByMe)
+                put("oshi", item.oshi)
                 put("remoteUpdatedAt", item.remoteUpdatedAt)
                 put("latitude", item.latitude)
                 put("longitude", item.longitude)

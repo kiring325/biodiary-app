@@ -299,6 +299,10 @@ private fun NatureAlbumApp() {
     var observationMapCenter by remember { mutableStateOf(GeoPoint(36.2, 138.25)) }
     var observationMapZoom by remember { mutableStateOf(5.15f) }
     var observationMapFocusRequest by remember { mutableStateOf(0L) }
+    var surveyMapFocus by remember { mutableStateOf<SurveyMapFocus?>(null) }
+    // 地図で押した調査の地点（まとめを出す）と、調査の画面で開いてほしい地点
+    var mapSurveySpotId by remember { mutableStateOf<String?>(null) }
+    var surveyOpenRequest by remember { mutableStateOf<String?>(null) }
     var pendingPhoto by remember { mutableStateOf<Uri?>(null) }
     var photoToCrop by remember { mutableStateOf<Uri?>(null) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -518,6 +522,10 @@ private fun NatureAlbumApp() {
     }
     val surveyState = rememberSurveyState(serverSession)
     var surveyRecordId by remember { mutableStateOf<String?>(null) }
+    // 地図にも地点を出すので、調査の画面を開く前から読んでおく（読めなければ端末に残した地点を出す）
+    LaunchedEffect(surveyState) { surveyState?.let { if (!it.loaded) it.refresh() } }
+    // 地図を離れたら「地図で見る」の目立たせは終わり（次に地図を開いたときに、もう一度光らせない）
+    LaunchedEffect(selectedTab) { if (selectedTab != MainTab.MAP) surveyMapFocus = null }
     val surveyLocationPicker: SurveyLocationPicker = { center, selected, onPick ->
         OsmMap(
             modifier = Modifier.fillMaxSize(),
@@ -544,7 +552,9 @@ private fun NatureAlbumApp() {
                 visibleObservations,
                 latitude = { it.mapPoint().latitude },
                 longitude = { it.mapPoint().longitude },
+                // いいねの多いもの → 推し写真 → 新しいもの
                 priority = compareByDescending<Observation> { it.likeCount }
+                    .thenByDescending { it.oshi }
                     .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
                     .thenBy { it.id },
             ).map { cluster ->
@@ -619,13 +629,20 @@ private fun NatureAlbumApp() {
             } else if (selectedTab == MainTab.SURVEY && surveyState != null) {
                 SurveyScreen(surveyState, accountObservations, serverSession?.accountId.orEmpty(),
                     onOpen = { id -> detailId = id },
-                    onShowOnMap = { lat, lng ->
-                        observationMapCenter = GeoPoint(lat, lng)
-                        observationMapZoom = 16f
-                        observationMapFocusRequest += 1
-                        selectedTab = MainTab.MAP
+                    onShowOnMap = { spot ->
+                        val lat = spot.latitude
+                        val lng = spot.longitude
+                        if (lat != null && lng != null) {
+                            observationMapCenter = GeoPoint(lat, lng)
+                            observationMapZoom = 16f
+                            observationMapFocusRequest += 1
+                            surveyMapFocus = SurveyMapFocus(spot.id, observationMapFocusRequest)
+                            selectedTab = MainTab.MAP
+                        }
                     },
                     locationPicker = surveyLocationPicker,
+                    openRequest = surveyOpenRequest,
+                    onOpenRequestHandled = { surveyOpenRequest = null },
                 )
             } else if (selectedTab == MainTab.CALENDAR && serverSession != null) {
                 CalendarScreen(accountObservations, serverSession?.accountId.orEmpty()) { id -> detailId = id }
@@ -751,6 +768,9 @@ private fun NatureAlbumApp() {
                     selectedPinId = selectedRecord?.id,
                     insets = mapInsets,
                     revealRequest = mapRevealRequest,
+                    surveySpots = surveyState?.spots?.toList().orEmpty(),
+                    onSurveySpotTap = { id -> mapSurveySpotId = id },
+                    surveyFocus = surveyMapFocus,
                 )
                 if (accountObservations.isEmpty()) {
                     Card(
@@ -1111,7 +1131,8 @@ private fun NatureAlbumApp() {
             val byId = (0 until summary.length()).mapNotNull { summary.optJSONObject(it) }.associateBy { it.optString("id") }
             val updates = observations.map { item ->
                 byId[item.id]?.takeIf { (reactionRevisions[item.id] ?: 0L) <= revision }?.let { reaction -> item.copy(likeCount = reaction.optInt("likeCount").coerceAtLeast(0),
-                    likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", item.postedAt)) } ?: item
+                    likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", item.postedAt),
+                    oshi = if (reaction.has("oshi")) reaction.optBoolean("oshi") else item.oshi) } ?: item
             }
             observations.clear(); observations.addAll(updates)
             ObservationStore.replaceAll(context, updates)
@@ -1160,6 +1181,7 @@ private fun NatureAlbumApp() {
             val creature = observation.creatureKey()
             val related = (if (creature.isEmpty()) listOf(observation) else accountObservations.filter { it.creatureKey() == creature })
                 .sortedWith(compareByDescending<Observation> { if (it.isShared) it.likeCount else 0 }
+                    .thenByDescending { it.oshi }
                     .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
                     .thenByDescending { it.id })
             androidx.compose.runtime.key(observation.id) {
@@ -1175,7 +1197,16 @@ private fun NatureAlbumApp() {
                     val index = observations.indexOfFirst { it.id == observation.id }
                     if (index >= 0) {
                         val updated = observations[index].copy(likeCount = reaction.optInt("likeCount").coerceAtLeast(0),
-                            likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", observations[index].postedAt))
+                            likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", observations[index].postedAt),
+                            oshi = if (reaction.has("oshi")) reaction.optBoolean("oshi") else observations[index].oshi)
+                        observations[index] = updated
+                        scope.launch { ObservationStore.update(context, updated) }
+                    }
+                },
+                onOshiChanged = { oshi ->
+                    val index = observations.indexOfFirst { it.id == observation.id }
+                    if (index >= 0) {
+                        val updated = observations[index].copy(oshi = oshi)
                         observations[index] = updated
                         scope.launch { ObservationStore.update(context, updated) }
                     }
@@ -1202,6 +1233,14 @@ private fun NatureAlbumApp() {
             )
             }
         }
+    }
+
+    mapSurveySpotId?.let { id ->
+        val spot = surveyState?.spots?.firstOrNull { it.id == id }
+        if (spot != null && surveyState != null) SurveySpotSummaryDialog(surveyState, spot, accountObservations, serverSession?.accountId.orEmpty(),
+            onOpenRecord = { recordId -> mapSurveySpotId = null; detailId = recordId },
+            onOpenSpot = { mapSurveySpotId = null; surveyOpenRequest = spot.id; selectedTab = MainTab.SURVEY },
+            onDismiss = { mapSurveySpotId = null })
     }
 
     surveyRecordId?.let { id ->
@@ -1624,6 +1663,7 @@ private fun ObservationDetailDialog(
     session: BiodiarySession?,
     onProfileClick: (String) -> Unit,
     onReactionChanged: (JSONObject) -> Unit,
+    onOshiChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onShowMap: () -> Unit,
     onSurvey: (() -> Unit)? = null,
@@ -1685,6 +1725,10 @@ private fun ObservationDetailDialog(
                         Text("この写真は未取得です。共有記録を同期してください。", modifier = Modifier.align(Alignment.Center).padding(16.dp))
                     }
                     ObservationLikes(observation, session, onReactionChanged, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                    // 推し（☆）は写真の右下。いいねのボタンがあるときは、その左に並べる
+                    val likesShown = observation.isShared && observation.ownerAccountId.isNotBlank() && session?.communityMember == true
+                    ObservationOshi(observation, session, ownAccountId, onOshiChanged,
+                        Modifier.align(Alignment.BottomEnd).padding(end = if (likesShown) 72.dp else 8.dp, bottom = 8.dp))
                 }
                 if (observation.photoPaths.size > 1) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -1788,7 +1832,9 @@ private fun CatalogScreen(
         CatalogEntry(
             name = if (key.second.isEmpty()) "名前未入力" else records.groupingBy { it.bookLabel() }.eachCount().entries
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key,
+            // 代表写真：いいねの多いもの → 推し写真 → 新しいもの
             representative = records.maxWith(compareBy<Observation> { if (it.isShared) it.likeCount else 0 }
+                .thenBy { it.oshi }
                 .thenBy { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }.thenBy { it.id }),
             newestAt = records.maxOf { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis },
             oldestAt = records.minOf { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis },
@@ -2590,6 +2636,7 @@ private fun ObservationEditor(
                             postedAt = original?.postedAt ?: System.currentTimeMillis(),
                             likeCount = original?.likeCount ?: 0,
                             likedByMe = original?.likedByMe ?: false,
+                            oshi = original?.oshi ?: false,
                             ownerAccountId = original?.ownerAccountId.orEmpty(),
                             ownerLoginName = original?.ownerLoginName.orEmpty(),
                             locationPrivate = locationPrivate,
@@ -2736,8 +2783,13 @@ private fun OsmMap(
     selectedPinId: String? = null,
     insets: MapInsets = MapInsets(),
     revealRequest: MapReveal? = null,
+    // 調査の地点（位置のあるものだけ出す）と、押したとき。surveyFocus は「地図で見る」で目立たせる地点
+    surveySpots: List<SurveySpot> = emptyList(),
+    onSurveySpotTap: (String) -> Unit = {},
+    surveyFocus: SurveyMapFocus? = null,
 ) {
     val context = LocalContext.current
+    val latestOnSurveySpotTap by rememberUpdatedState(onSurveySpotTap)
     val latestOnMapTap by rememberUpdatedState(onMapTap)
     val latestOnPinTap by rememberUpdatedState(onPinTap)
     val latestOnPinOwnerTap by rememberUpdatedState(onPinOwnerTap)
@@ -2782,6 +2834,7 @@ private fun OsmMap(
                 }
                 @JavascriptInterface fun onPinTap(id: String) { mainHandler.post { latestOnPinTap(id) } }
                 @JavascriptInterface fun onPinOwnerTap(id: String) { mainHandler.post { latestOnPinOwnerTap(id) } }
+                @JavascriptInterface fun onSurveySpotTap(id: String) { mainHandler.post { latestOnSurveySpotTap(id) } }
             }, "Biodiary")
             val assetLoader = WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
@@ -2867,6 +2920,24 @@ private fun OsmMap(
             }.toString()
             webView.evaluateJavascript("window.moriSetPins(JSON.parse(${org.json.JSONObject.quote(json)}));", null)
         }
+    }
+    // 地点の印は写真のピンのあとに描く。「地図で見る」で目立たせるのは、印を描いたあと
+    LaunchedEffect(webView, mapReady, surveySpots) {
+        if (mapReady) {
+            val json = org.json.JSONArray().apply {
+                surveySpots.forEach { spot ->
+                    val lat = spot.latitude ?: return@forEach
+                    val lng = spot.longitude ?: return@forEach
+                    put(org.json.JSONObject().apply { put("id", spot.id); put("name", spot.name); put("lat", lat); put("lng", lng) })
+                }
+            }.toString()
+            webView.evaluateJavascript("window.moriSetSurveySpots && window.moriSetSurveySpots(JSON.parse(${org.json.JSONObject.quote(json)}));", null)
+        }
+    }
+    LaunchedEffect(webView, mapReady, surveyFocus) {
+        val focus = surveyFocus
+        if (mapReady && focus != null) webView.evaluateJavascript(
+            "window.moriFocusSurveySpot && window.moriFocusSurveySpot(${org.json.JSONObject.quote(focus.spotId)});", null)
     }
     LaunchedEffect(webView, mapReady, selectedPinId) {
         if (mapReady) webView.evaluateJavascript("window.moriSelectPin && window.moriSelectPin(${org.json.JSONObject.quote(selectedPinId.orEmpty())});", null)
@@ -2960,6 +3031,8 @@ private data class MapPin(
     // まとめたピンに入っている記録（先頭が写真に出る記録）と、投稿した人（2人以上のときだけ）
     val memberIds: List<String> = listOf(id), val owners: List<PinOwner> = emptyList(),
 )
+// 「地図で見る」で目立たせる地点。同じ地点を続けて選んでも目立たせ直せるよう、毎回の番号を持つ
+private data class SurveyMapFocus(val spotId: String, val request: Long)
 private data class PinOwner(val avatarDataUrl: String?, val initial: String)
 private data class PhotoMetadata(val dateMillis: Long, val location: GeoPoint?)
 

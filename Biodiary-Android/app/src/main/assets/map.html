@@ -26,6 +26,12 @@
     .pin-count { position: absolute; top: -9px; right: -11px; z-index: 3; min-width: 20px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #d9d917; color: #20250e; font: 800 11px/18px sans-serif; text-align: center; box-shadow: 0 1px 4px #0008; }
     .photo-pin.empty { display:flex; align-items:center; justify-content:center; color:#426b50; font-size:23px; }
     .leaflet-marker-icon.is-selected .photo-pin { transform: scale(1.18); transform-origin: 0 100%; box-shadow: 0 0 0 3px #d9d917, 0 4px 12px #000a; }
+    /* 調査の地点：金色の輪と、その下に地点の名前 */
+    .survey-map-spot { background: none; border: 0; }
+    .survey-map-ring { position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; border: 3px solid #d9d917; background: radial-gradient(circle, #d9d917 0 4px, #29301ad9 5px); box-shadow: 0 0 0 2px #29301a, 0 2px 7px #0008; }
+    .survey-map-label { position: absolute; top: 33px; left: 50%; transform: translateX(-50%); max-width: 140px; padding: 2px 8px; border-radius: 9px; background: #29301ae6; color: #d9d917; font: 700 11px/1.5 sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 1px 4px #0008; pointer-events: none; }
+    .survey-map-spot.is-focused .survey-map-ring { animation: survey-map-pulse .9s ease-out 3; }
+    @keyframes survey-map-pulse { 0% { box-shadow: 0 0 0 2px #29301a, 0 0 0 0 #d9d917cc; } 100% { box-shadow: 0 0 0 2px #29301a, 0 0 0 18px #d9d91700; } }
     /* 地図の上に重なる部品（検索欄・一覧）の分だけ、拡大ボタンや帰属表示をずらす */
     .leaflet-top { top: var(--inset-top, 0px); }
     .leaflet-bottom { bottom: var(--inset-bottom, 0px); }
@@ -86,6 +92,7 @@
       console.info('Leaflet map initialized; requesting OpenStreetMap tiles');
       L.control.zoom({ position: 'topright' }).addTo(map);
       const pins = L.layerGroup().addTo(map);
+      const surveyLayer = L.layerGroup().addTo(map);
       setTimeout(() => {
         const tile = mapRoot.querySelector('.leaflet-tile');
         const tileRect = tile ? tile.getBoundingClientRect() : null;
@@ -152,6 +159,33 @@
             });
         });
         window.moriSelectPin(selectedPin);
+      };
+      // 調査の地点（位置のあるものだけ）。押すと、アプリ側で地点のまとめを開く
+      const surveyMarkers = new Map();
+      const escapeHtml = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      window.moriSetSurveySpots = spots => {
+        surveyLayer.clearLayers();
+        surveyMarkers.clear();
+        spots.forEach(spot => {
+          const icon = L.divIcon({
+            className: 'survey-map-spot',
+            html: `<span class="survey-map-ring" aria-hidden="true"></span><span class="survey-map-label">${escapeHtml(spot.name)}</span>`,
+            iconSize: [30, 30],
+            iconAnchor: [15, 15]
+          });
+          const marker = L.marker([spot.lat, spot.lng], { icon, title: '調査の地点：' + spot.name, zIndexOffset: -500 }).addTo(surveyLayer);
+          marker.on('click', event => { L.DomEvent.stopPropagation(event); Biodiary.onSurveySpotTap(spot.id); });
+          surveyMarkers.set(spot.id, marker);
+        });
+      };
+      // 地点のページの「地図で見る」：印を少しのあいだ目立たせる
+      window.moriFocusSurveySpot = id => {
+        const element = surveyMarkers.get(id)?.getElement();
+        if (!element) return;
+        element.classList.remove('is-focused');
+        void element.offsetWidth;
+        element.classList.add('is-focused');
+        setTimeout(() => element.classList.remove('is-focused'), 2600);
       };
       setTimeout(() => {
         try { map.invalidateSize(); Biodiary.onMapReady(); }

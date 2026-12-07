@@ -173,6 +173,11 @@ object BiodiaryApi {
         request(session.baseUrl, "/api/v1/observations/$observationId/likes", method, token = session.token).getJSONObject("reaction")
     }
 
+    // 推し写真を付ける・外す（持ち主だけ）。返り値はいいねと同じ形（oshi が入る）
+    suspend fun setOshi(session: BiodiarySession, observationId: String, oshi: Boolean) = withContext(Dispatchers.IO) {
+        request(session.baseUrl, "/api/v1/observations/$observationId/oshi", if (oshi) "PUT" else "DELETE", token = session.token).getJSONObject("reaction")
+    }
+
     suspend fun reactionSummary(session: BiodiarySession) = withContext(Dispatchers.IO) {
         request(session.baseUrl, "/api/v1/observations/reactions/summary", token = session.token).optJSONArray("reactions") ?: JSONArray()
     }
@@ -265,7 +270,8 @@ object BiodiaryApi {
             ownerLoginName = item.optJSONObject("owner")?.optString("loginName").orEmpty(),
             localAccountId = item.optJSONObject("owner")?.optString("accountId").orEmpty(),
             locationPrivate = item.optBoolean("locationPrivate"), prefecture = item.optString("prefecture"),
-            postedAt = item.optLong("createdAt"), likeCount = item.optInt("likeCount"), likedByMe = item.optBoolean("likedByMe"))
+            postedAt = item.optLong("createdAt"), likeCount = item.optInt("likeCount"), likedByMe = item.optBoolean("likedByMe"),
+            oshi = if (item.has("oshi")) item.optBoolean("oshi") else previous?.oshi ?: false)
         if (previous != null && previous.locationPrivate && result.locationPrivate && result.ownerAccountId == session.accountId)
             result = result.copy(latitude = previous.latitude, longitude = previous.longitude, place = previous.place)
         val index = local.indexOfFirst { it.id == id }
@@ -507,6 +513,8 @@ object BiodiaryApi {
                 id = id, name = item.optString("name"), photoPath = photoPath, extraPhotoPaths = paths.drop(1),
                 dateMillis = item.optLong("dateMillis"), latitude = item.optDouble("latitude"), longitude = item.optDouble("longitude"),
                 postedAt = item.optLong("createdAt"), likeCount = item.optInt("likeCount"), likedByMe = item.optBoolean("likedByMe"),
+                // 推しを返さない古いサーバーのときは、端末の推しを残す
+                oshi = if (item.has("oshi")) item.optBoolean("oshi") else previous?.oshi ?: false,
                 place = item.optString("place"), comment = item.optString("comment"),
                 category = LifeCategory.fromStorage(item.optString("category")), species = item.optString("species"),
                 speciesScientificName = item.optString("speciesScientificName"), speciesRelation = SpeciesRelation.fromStorage(item.optString("speciesRelation")),
@@ -661,6 +669,7 @@ object BiodiaryApi {
     private fun observationJson(item: Observation) = JSONObject().apply {
         val point = item.mapPoint()
         put("id", item.id); put("name", item.name); put("dateMillis", item.dateMillis); put("photoCount", item.photoPaths.size)
+        put("oshi", item.oshi)
         put("latitude", point.latitude); put("longitude", point.longitude)
         put("place", if (item.locationPrivate) "" else item.place)
         put("locationPrivate", item.locationPrivate); put("prefecture", item.prefecture)

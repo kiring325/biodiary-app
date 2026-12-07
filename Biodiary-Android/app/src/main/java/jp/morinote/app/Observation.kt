@@ -102,6 +102,8 @@ data class Observation(
     val postedAt: Long = 0,
     val likeCount: Int = 0,
     val likedByMe: Boolean = false,
+    // 推し写真：自分の記録にはいいねできない代わりに付ける印。並べ方で、いいねの次に優先する
+    val oshi: Boolean = false,
     val remoteUpdatedAt: Long = 0,
     // インスタント投稿：カメラで撮った直後に、場所と日時だけで保存した記録。名前やジャンルを入れて保存し直すまで共有できない
     val instant: Boolean = false,
