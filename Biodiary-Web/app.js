@@ -457,13 +457,14 @@
     if(!mainMap)return;
     pinLayer.clearLayers();mapMarkers.clear();
     const matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o));
-    list.forEach(o=>{
-      const point=mapPoint(o),node=document.createElement('div');
-      node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(o.category));
-      node.innerHTML='<img alt="">'+avatarBadge(o);node.querySelector('img').src=photoUrl(o);
-    const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
-      const marker=L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(o.id,{pan:'center'});});
-      mapMarkers.set(o.id,marker);
+    // 100m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいものを出し、右上に「+n」、左上に投稿した人のアイコンを並べる
+    clusterMapRecords(list).forEach(({top,members})=>{
+      const point=mapPoint(top),node=document.createElement('div');
+      node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(top.category));
+      node.innerHTML='<img alt="">'+clusterAvatars(top,members)+(members.length>1?`<span class="pin-count">+${members.length-1}</span>`:'');node.querySelector('img').src=photoUrl(top);
+      const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
+      const marker=L.marker([point.lat,point.lng],{icon,title:members.length>1?`${mapRecordName(top)} ほか${members.length-1}件`:mapRecordName(top)}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(top.id,{pan:'center'});});
+      members.forEach(o=>mapMarkers.set(o.id,marker));
     });
     if(selectedMapId&&!list.some(o=>o.id===selectedMapId))selectedMapId='';
     highlightSelectedPin();renderMapSheet(matched,list);renderActiveFilters();
@@ -480,7 +481,33 @@
   function mapRecordName(o){return String(o.name||'').trim()||'名前未入力';}
   function mapRecordPlace(o){return o.locationPrivate?(o.prefecture?o.prefecture+'（場所の詳細は非公開）':'場所の詳細は非公開'):(o.place||'');}
   function mapRecordOwner(o){if(!o.isShared||!o.owner?.accountId||o.owner.accountId===communitySession?.accountId)return '';const owner=ownerFor(o);return owner?.displayName||owner?.loginName||'共有者';}
-  function highlightSelectedPin(){mapMarkers.forEach((marker,id)=>{const on=id===selectedMapId;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
+  function highlightSelectedPin(){const chosen=mapMarkers.get(selectedMapId);new Set(mapMarkers.values()).forEach(marker=>{const on=marker===chosen;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
+  // ---- 地図のピンのまとめ ----
+  const CLUSTER_METERS=100;
+  const recordLikes=o=>Number(o.likeCount)||0,recordPostedAt=o=>Number(o.postedAt)||Number(o.date)||0;
+  const pinPriority=(a,b)=>recordLikes(b)-recordLikes(a)||recordPostedAt(b)-recordPostedAt(a)||String(a.id).localeCompare(String(b.id));
+  function clusterMapRecords(list){
+    const sorted=[...list].sort(pinPriority),points=new Map(sorted.map(o=>[o.id,mapPoint(o)])),used=new Set(),clusters=[];
+    const latSpan=CLUSTER_METERS/111320;
+    for(const top of sorted){
+      if(used.has(top.id))continue;used.add(top.id);
+      const center=points.get(top.id),members=[top];
+      for(const other of sorted){
+        if(used.has(other.id))continue;const p=points.get(other.id);
+        if(Math.abs(p.lat-center.lat)>latSpan)continue;
+        if(distanceKm(center,p)*1000<=CLUSTER_METERS){used.add(other.id);members.push(other);}
+      }
+      clusters.push({top,members});
+    }
+    return clusters;
+  }
+  // まとめたピンの左上のアイコン：投稿した人が2人以上なら、その人数分を並べる（3人まで）
+  function clusterAvatars(top,members){
+    const owners=[...new Set(members.map(o=>o.owner?.accountId||o.localAccountId||'').filter(Boolean))];
+    if(owners.length<2)return avatarBadge(top);
+    const shown=owners.slice(0,3).map(id=>{const member=communityMembers.find(m=>m.accountId===id),label=member?.displayName||member?.loginName||(id===communitySession?.accountId?(profile?.name||'自分'):'共有者');return `<span class="owner-avatar stacked" title="${esc(label)}">${member?.avatarDataUrl?`<img src="${esc(member.avatarDataUrl)}" alt="">`:esc(label.slice(0,1).toUpperCase())}</span>`;}).join('');
+    return `<span class="owner-avatars">${shown}${owners.length>3?`<span class="owner-avatar stacked more">+${owners.length-3}</span>`:''}</span>`;
+  }
   // 選んだ記録の写真ピンを、地図の見えている範囲（上の検索欄と一覧のシートを除いた部分）の真ん中に出す。
   // how='center' は拡大率をそのまま、'focus' は少なくとも12まで拡大する（一覧や図鑑から選んだとき）
   function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;

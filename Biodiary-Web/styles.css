@@ -267,3 +267,13 @@ body.map-mode{overflow:hidden}
 .storage-note{font-size:12px;line-height:1.65;color:#fff}
 .storage-status{margin:4px 0 10px;padding:9px 11px;border:1px solid var(--gold);border-radius:10px;background:#323a16;font-size:12px;line-height:1.6;color:#fff}
 .storage-status[hidden]{display:none}
+/* まとめたピン：右上の件数と、左上に重ねた投稿者のアイコン */
+.pin-count{position:absolute;top:2px;right:2px;z-index:3;min-width:20px;height:18px;padding:0 5px;border-radius:9px;background:var(--gold);color:#20250e;font-size:11px;font-weight:800;line-height:18px;text-align:center;box-shadow:0 1px 4px #0008}
+.photo-pin>.owner-avatars{position:absolute;top:2px;left:2px;z-index:2;display:flex}
+.owner-avatars .owner-avatar.stacked{position:static;width:18px;height:18px;font-size:9px;margin-left:-6px;border-width:1.5px}
+.owner-avatars .owner-avatar.stacked:first-child{margin-left:0}
+.owner-avatars .owner-avatar.more{background:#29301a;font-size:8px}
+/* まとめたピン：アイコンと「+n」は写真の角の外にはみ出させて、重ならないようにする */
+.photo-pin{overflow:visible}
+.photo-pin>.owner-avatar,.photo-pin>.owner-avatars{top:-9px;left:-9px}
+.pin-count{top:-9px;right:-11px}
