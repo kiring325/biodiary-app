@@ -47,6 +47,10 @@ private val CalMuted = Color(0xFFDFE6D6)
 private val CalEarly = Color(0xFF9FE0A8)
 private val CalLate = Color(0xFFF0B07A)
 
+// 図鑑と「同じ生きもの」の名前：カレンダーと同じく和名→名前。どちらもなければ学名
+internal fun Observation.bookLabel(): String = species.trim().ifEmpty { name.trim() }.ifEmpty { speciesScientificName.trim() }
+internal fun Observation.creatureKey(): String = normalizeCreatureName(bookLabel())
+
 // 記録をカレンダーで使う形にする。インスタント投稿と名前のない記録は入れない
 internal fun Observation.creatureRecord(): CreatureRecord? {
     if (instant || dateMillis <= 0) return null

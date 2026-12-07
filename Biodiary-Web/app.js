@@ -477,6 +477,9 @@
   // ---- 生きものの名前でまとめる：種（和名）があれば和名、なければ名前。ひらがなとカタカナ、全角と半角、空白の有無は同じものとして扱う ----
   function normalizeCreatureName(value){return String(value||'').normalize('NFKC').replace(/[\s　]+/g,'').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).toLowerCase();}
   const creatureLabel=o=>String(o.species||'').trim()||String(o.name||'').trim();
+  // 図鑑と「同じ生きもの」：カレンダーと同じく和名→名前。どちらもなければ学名
+  const bookLabel=o=>creatureLabel(o)||String(o.scientificName||'').trim();
+  const mostUsedLabel=labels=>[...labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];
   const creatureKey=o=>o.instant?'':normalizeCreatureName(creatureLabel(o));
   // 同じ生きものの記録をまとめる。見出しには、いちばん多く使われている書き方を出す
   function groupByCreature(list){const groups=new Map();for(const o of list){const key=creatureKey(o);if(!key)continue;let g=groups.get(key);if(!g){g={key,labels:new Map(),records:[]};groups.set(key,g);}g.records.push(o);const label=creatureLabel(o);g.labels.set(label,(g.labels.get(label)||0)+1);}
@@ -735,7 +738,7 @@
   const BOOK_COLLAPSED_KEY='biodiary-book-collapsed';
   let bookCollapsed=new Set((()=>{try{return JSON.parse(localStorage.getItem(BOOK_COLLAPSED_KEY))||[];}catch{return [];}})());
   function saveBookCollapsed(){localStorage.setItem(BOOK_COLLAPSED_KEY,JSON.stringify([...bookCollapsed]));}
-  function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),sort=bookSort;const entries=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const name=(o.name||o.species||o.scientificName||'').trim();if(!name)return;const category=(CATEGORY_BY_NAME.get(o.category)||FALLBACK_CATEGORY).code,key=category+'\n'+name;if(!entries.has(key))entries.set(key,{name,category,records:[]});entries.get(key).records.push(o);});const items=[...entries.values()].map(({name,category,records})=>({name,category,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));
+  function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),sort=bookSort;const entries=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const label=bookLabel(o),creature=normalizeCreatureName(label);if(!creature)return;const category=(CATEGORY_BY_NAME.get(o.category)||FALLBACK_CATEGORY).code,key=category+'\n'+creature;if(!entries.has(key))entries.set(key,{labels:new Map(),category,records:[]});const entry=entries.get(key);entry.records.push(o);entry.labels.set(label,(entry.labels.get(label)||0)+1);});const items=[...entries.values()].map(({labels,category,records})=>({name:mostUsedLabel(labels),category,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));
     const card=({name,o})=>`<article class="creature-card" data-observation="${esc(o.id)}"><div class="creature-photo" style="--genre-color:${categoryColor(o.category)}">${o.photo?`<img alt="${esc(name)}" src="${photoUrl(o)}">`:'<div class="creature-empty">🌿</div>'}${avatarBadge(o)}${isOwnObservation(o)?`<button type="button" class="catalog-edit-shortcut" data-edit-observation="${esc(o.id)}" aria-label="${esc(name)}の記録を編集" title="編集">✎</button>`:''}</div><strong>${esc(name)}</strong></article>`;
     // 検索中は該当のないジャンルを出さない。旧記録のジャンルは記録があるときだけ出す
     const sections=SHARED.categories.map(c=>({c,list:items.filter(x=>x.category===c.code)})).filter(({c,list})=>list.length||(!q&&c.selectable));
@@ -1064,8 +1067,8 @@
     $('#modal-root .modal-actions')?.before(link);
   }
   function attachRelatedObservations(o){
-    const title=record=>(record.name||record.species||record.scientificName||'').trim();
-    // 名前のない記録（インスタント投稿など）は、ほかの記録とまとめない
+    // カレンダーと同じまとめ方（種（和名）→名前、ひらがなとカタカナは同じ）。名前のない記録（インスタント投稿など）は、ほかの記録とまとめない
+    const title=record=>normalizeCreatureName(bookLabel(record));
     if(!title(o))return;
     const related=observations.filter(record=>title(record)===title(o)).sort(guideOrder);
     const summary=document.createElement('section');

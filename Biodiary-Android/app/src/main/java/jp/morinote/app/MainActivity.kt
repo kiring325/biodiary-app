@@ -1154,7 +1154,9 @@ private fun NatureAlbumApp() {
 
     detailId?.let { id ->
         accountObservations.firstOrNull { it.id == id }?.let { observation ->
-            val related = accountObservations.filter { it.name.trim() == observation.name.trim() }
+            // カレンダーと同じまとめ方（種（和名）→名前、ひらがなとカタカナは同じ）。名前のない記録はほかとまとめない
+            val creature = observation.creatureKey()
+            val related = (if (creature.isEmpty()) listOf(observation) else accountObservations.filter { it.creatureKey() == creature })
                 .sortedWith(compareByDescending<Observation> { if (it.isShared) it.likeCount else 0 }
                     .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
                     .thenByDescending { it.id })
@@ -1775,9 +1777,11 @@ private fun CatalogScreen(
     val visible = if (selectedOwners.isEmpty()) observations else observations.filter {
         it.isShared && it.ownerAccountId in selectedOwners
     }
-    val entries = visible.groupBy { it.category to it.name.trim().ifBlank { "名前未入力" } }.map { (key, records) ->
+    // カレンダーと同じまとめ方。見出しには、いちばん多く使われている書き方を出す
+    val entries = visible.groupBy { it.category to it.creatureKey() }.map { (key, records) ->
         CatalogEntry(
-            name = key.second,
+            name = if (key.second.isEmpty()) "名前未入力" else records.groupingBy { it.bookLabel() }.eachCount().entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key,
             representative = records.maxWith(compareBy<Observation> { if (it.isShared) it.likeCount else 0 }
                 .thenBy { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }.thenBy { it.id }),
             newestAt = records.maxOf { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis },
