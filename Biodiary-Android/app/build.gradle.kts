@@ -31,6 +31,18 @@ android {
         versionName = "0.1.5"
         // >>> 自動生成ここまで: version
         buildConfigField("String", "BIODIARY_API_URL", "\"${biodiaryApiUrl.replace("\\", "").replace("\"", "")}\"")
+        manifestPlaceholders["appLabel"] = "Biodiary"
+    }
+
+    buildTypes {
+        // 試し用のアプリ：いつものアプリと別のアプリとして入るので、並べて試せる（Android Studio の Build Variants で staging を選ぶ）
+        create("staging") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            manifestPlaceholders["appLabel"] = "Biodiary テスト"
+            matchingFallbacks += listOf("debug")
+        }
     }
 
     buildFeatures { compose = true; buildConfig = true }

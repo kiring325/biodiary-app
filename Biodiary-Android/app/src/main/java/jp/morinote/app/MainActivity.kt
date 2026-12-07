@@ -1,5 +1,22 @@
 package jp.morinote.app
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.Surface
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.animation.core.animateDpAsState
+import androidx.activity.compose.BackHandler
 import android.app.DatePickerDialog
 import org.json.JSONObject
 import android.app.TimePickerDialog
@@ -273,6 +290,13 @@ private fun NatureAlbumApp() {
     var deleteGroupTarget by remember { mutableStateOf<UserTagGroup?>(null) }
     var deleteTagTarget by remember { mutableStateOf<Pair<UserTagGroup, TagDefinition>?>(null) }
     var selectedId by remember { mutableStateOf<String?>(null) }
+    // 地図の下の一覧：開いているか（半分）・中身（一覧／絞り込み）・引っぱっている途中の高さ・地図を動かす頼み・表示する件数
+    var mapSheetExpanded by remember { mutableStateOf(false) }
+    var mapSheetPane by remember { mutableStateOf(MapSheetPane.RECORDS) }
+    var mapSheetDragHeight by remember { mutableStateOf<Dp?>(null) }
+    var mapRevealRequest by remember { mutableStateOf<MapReveal?>(null) }
+    var mapListLimit by remember { mutableStateOf(50) }
+    val mapListState = rememberLazyListState()
     var observationMapCenter by remember { mutableStateOf(GeoPoint(36.2, 138.25)) }
     var observationMapZoom by remember { mutableStateOf(5.15f) }
     var observationMapFocusRequest by remember { mutableStateOf(0L) }
@@ -434,14 +458,16 @@ private fun NatureAlbumApp() {
         }
     }
 
-    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) photoToCrop = uri
-    }
-    // カメラで撮ったあとだけ、「インスタント投稿」と「詳しく記録する」を選べる
+    // 写真を撮ったか選んだあと、「インスタント投稿」と「詳しく記録する」を選べる
     var capturedPhoto by remember { mutableStateOf<Uri?>(null) }
     var instantSaving by remember { mutableStateOf(false) }
+    // 端末の写真を選んだときも、カメラで撮ったときと同じく「インスタント投稿」と「詳しく記録する」を選べる
+    var capturedFromGallery by remember { mutableStateOf(false) }
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { capturedFromGallery = true; capturedPhoto = uri }
+    }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        if (saved) capturedPhoto = cameraUri
+        if (saved) { capturedFromGallery = false; capturedPhoto = cameraUri }
     }
     // インスタント投稿：写真の位置情報、なければ現在地と、撮影日時だけで自分の記録として保存する（共有はしない）
     fun saveInstant(uri: Uri, point: GeoPoint, dateMillis: Long) {
@@ -484,7 +510,6 @@ private fun NatureAlbumApp() {
         observations.filter { it.localAccountId == session.accountId ||
             (session.communityMember && it.isShared && it.ownerAccountId.isNotBlank()) }
     }.orEmpty()
-    val selected = accountObservations.firstOrNull { it.id == selectedId }
     val allFilterGroups = filterGroups(userTagGroups.toList())
     val visibleObservations = accountObservations.filter { observation ->
         allFilterGroups.filter { it.id in selectedGroupIds }.all { group ->
@@ -657,102 +682,60 @@ private fun NatureAlbumApp() {
                     },
                 )
             } else {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column {
-                    SectionTitle("観察記録")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(colors = readableTextButtonColors(), onClick = {
-                        if (serverSession?.communityMember == true) {
-                            bulkShareSelection = emptySet()
-                            bulkShareStatus = ""
-                            showBulkShare = true
-                        } else sharingMessage = "まとめて共有するにはコミュニティへの参加が必要です。"
-                    }) { Text("まとめて共有", color = Color.White) }
-                    Text("${visibleObservations.size}件", style = MaterialTheme.typography.bodySmall, color = MutedWhite)
-                }
-            }
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                items(allFilterGroups, key = { it.id }) { group ->
-                    val active = group.id in selectedGroupIds
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                selectedGroupIds = selectedGroupIds.toMutableSet().apply {
-                                    if (!add(group.id)) remove(group.id)
-                                }
-                            },
-                            label = { Text(group.label) },
-                        )
-                        group.userGroup?.let { userGroup ->
-                            TextButton(colors = readableTextButtonColors(), onClick = { deleteGroupTarget = userGroup }) { Text("×", color = Color.White) }
-                        }
+            // 地図の画面：地図を全面に出し、記録の一覧はスマホでは下から引き出すシート、幅が768dp以上の端末では左の一覧にする。
+            // 一覧は新しい順。ピンを選ぶと、その記録から近い順に並べる。詳細はこれまでどおりダイアログで開く
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val wide = maxWidth >= 768.dp
+                val density = LocalDensity.current
+                val collapsedHeight = 64.dp
+                val halfHeight = maxHeight * 0.52f
+                val maxSheetHeight = maxHeight * 0.82f
+                val targetHeight = if (mapSheetExpanded) halfHeight else collapsedHeight
+                val animatedHeight by animateDpAsState(targetHeight, label = "mapSheetHeight")
+                val sheetHeight = mapSheetDragHeight ?: animatedHeight
+                val panelWidth = minOf(380.dp, maxWidth * 0.42f)
+                fun toggleGroupValue(groupId: String, key: String) {
+                    val values = selectedGroupValues[groupId].orEmpty().toMutableSet()
+                    if (!values.add(key)) values.remove(key)
+                    selectedGroupValues = selectedGroupValues.toMutableMap().apply {
+                        if (values.isEmpty()) remove(groupId) else put(groupId, values)
                     }
                 }
-            }
-            allFilterGroups.filter { it.id in selectedGroupIds }.forEach { group ->
-                val options = optionsForGroup(accountObservations, group, communityMembers)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(group.label, style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(start = 14.dp, end = 4.dp))
-                    LazyRow(
-                        modifier = Modifier.weight(1f).padding(start = 0.dp, top = 1.dp, end = 8.dp, bottom = 1.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(options, key = { it.key }) { option ->
-                            val active = option.key in selectedGroupValues[group.id].orEmpty()
-                            val tint = tagColor(option.colorHex)
-                            FilterChip(
-                                selected = active,
-                                onClick = {
-                                    val values = selectedGroupValues[group.id].orEmpty().toMutableSet()
-                                    if (!values.add(option.key)) values.remove(option.key)
-                                    selectedGroupValues = selectedGroupValues.toMutableMap().apply {
-                                        if (values.isEmpty()) remove(group.id) else put(group.id, values)
-                                    }
-                                },
-                                label = { Text(option.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = tint.copy(alpha = .2f),
-                                    selectedLabelColor = Color.White,
-                                ),
-                                border = BorderStroke(1.dp, tint.copy(alpha = if (active) .8f else .35f)),
-                            )
-                        }
-                    }
-                    group.userGroup?.let { userGroup ->
-                        TextButton(colors = readableTextButtonColors(), onClick = { manageTagGroupId = userGroup.id }) { Text("タグ管理") }
-                    }
+                val activeFilters = allFilterGroups.filter { it.id in selectedGroupIds }.flatMap { group ->
+                    val values = selectedGroupValues[group.id].orEmpty()
+                    if (values.isEmpty()) emptyList()
+                    else optionsForGroup(accountObservations, group, communityMembers).filter { it.key in values }.map { group.id to it }
                 }
-                if (options.isEmpty()) {
-                    Text("このグループにはまだタグがありません", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(start = 14.dp, bottom = 3.dp))
+                val selectedRecord = visibleObservations.firstOrNull { it.id == selectedId }
+                val origin = selectedRecord?.mapPoint()
+                val listRows = visibleObservations.filter { it.id != selectedRecord?.id }
+                    .map { item -> item to origin?.let { o -> item.mapPoint().let { p -> distanceKm(o.latitude, o.longitude, p.latitude, p.longitude) } } }
+                    .let { rows -> if (origin != null) rows.sortedBy { it.second ?: Double.MAX_VALUE } else rows.sortedByDescending { it.first.dateMillis } }
+                val overlayTop = 10f + 56f + (if (activeFilters.isNotEmpty()) 42f else 0f)
+                val mapInsets = if (wide) MapInsets(top = overlayTop, left = panelWidth.value + 24f)
+                    else MapInsets(top = overlayTop, bottom = targetHeight.value)
+                val sheetDragState = rememberDraggableState { delta ->
+                    val current = mapSheetDragHeight ?: targetHeight
+                    mapSheetDragHeight = (current - with(density) { delta.toDp() }).coerceIn(56.dp, maxSheetHeight)
                 }
-            }
-            PlaceSearchBar(
-                onSelect = { place ->
-                    observationMapCenter = GeoPoint(place.latitude, place.longitude)
-                    observationMapZoom = place.zoom
-                    observationMapFocusRequest += 1
-                },
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
-            )
-            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp)) {
+                BackHandler(enabled = !wide && mapSheetExpanded) { mapSheetExpanded = false }
+                LaunchedEffect(selectedId, mapSheetPane) { mapListLimit = 50; mapListState.requestScrollToItem(0) }
+
                 OsmMap(
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
+                    modifier = Modifier.fillMaxSize(),
                     initialCenter = observationMapCenter,
                     initialZoom = observationMapZoom,
                     focusRequest = observationMapFocusRequest,
                     pins = mapPins,
-                    onMapTap = {},
-                    onPinTap = { selectedId = it },
+                    onMapTap = { selectedId = null; mapSheetExpanded = false },
+                    onPinTap = { id ->
+                        selectedId = id; mapSheetPane = MapSheetPane.RECORDS; mapSheetExpanded = true
+                        accountObservations.firstOrNull { it.id == id }?.mapPoint()?.let { mapRevealRequest = MapReveal(it.latitude, it.longitude, zoomIn = false) }
+                    },
                     onPinOwnerTap = { id -> accountObservations.firstOrNull { it.id == id }?.ownerAccountId?.takeIf { it.isNotBlank() }?.let { profileId = it } },
+                    selectedPinId = selectedRecord?.id,
+                    insets = mapInsets,
+                    revealRequest = mapRevealRequest,
                 )
                 if (accountObservations.isEmpty()) {
                     Card(
@@ -762,98 +745,328 @@ private fun NatureAlbumApp() {
                         Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("最初の観察を記録しましょう", fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(5.dp))
-                            Text("撮影した写真は、季節色の写真ピンになります", style = MaterialTheme.typography.bodySmall, color = CardText)
+                            Text("右下の「＋」から、写真を撮るか端末から選びます", style = MaterialTheme.typography.bodySmall, color = CardText)
                         }
                     }
                 }
-            }
-            selected?.let { item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp).clickable { detailId = item.id },
-                    colors = CardDefaults.cardColors(containerColor = ObservationDark, contentColor = CardText),
-                    border = BorderStroke(1.dp, item.category.color.copy(alpha = .65f)),
+
+                // 地図の上：地名検索・絞り込みボタン・使っている絞り込み
+                Column(
+                    Modifier.align(Alignment.TopStart)
+                        .padding(start = if (wide) panelWidth + 24.dp else 10.dp, end = 10.dp, top = 10.dp)
+                        .then(if (wide) Modifier.widthIn(max = 620.dp) else Modifier.fillMaxWidth()),
                 ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(11.dp))) {
-                                AsyncImage(
-                                    model = File(item.photoPath), contentDescription = item.name, contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)).border(3.dp, item.category.color, RoundedCornerShape(11.dp)),
-                                )
-                                OwnerAvatar(item, communityMembers.toList(), Modifier.align(Alignment.TopStart), onProfileClick = { profileId = it })
-                            }
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text((if (item.locationPrivate) "${item.prefecture}・場所非公開" else item.place.ifBlank { "撮影地点" }) + " · " + formatDate(item.dateMillis), style = MaterialTheme.typography.labelSmall, color = item.season.color)
-                                Text(item.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                                if (item.instant) Text("インスタント投稿（共有するには「編集」で名前とジャンルを入力）",
-                                    style = MaterialTheme.typography.labelSmall, color = CardText)
-                                if (item.isShared && item.ownerAccountId.isNotBlank()) {
-                                    val displayName = communityMembers.firstOrNull { it.accountId == item.ownerAccountId }
-                                        ?.let { it.displayName.ifBlank { it.loginName } } ?: item.ownerLoginName.ifBlank { item.ownerAccountId }
-                                    Text("共有者：$displayName", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                                }
-                                val itemTimeBand = TimeBand.fromDate(item.dateMillis)
-                                Text("${item.category.label} · ${itemTimeBand.label}の観察", style = MaterialTheme.typography.bodySmall, color = CardText)
-                                val taxonomySummary = listOf(
-                                    "種 ${item.species}${item.speciesRelation?.let { "（${it.label}）" }.orEmpty()}", "属 ${item.genus}", "科 ${item.family}", "目 ${item.order}",
-                                ).filterNot { it.endsWith(" ") }.joinToString(" · ")
-                                if (taxonomySummary.isNotBlank()) Text(taxonomySummary, style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 2)
-                                if (item.speciesScientificName.isNotBlank()) Text("種の学名 ${item.speciesScientificName}", style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 1)
-                            }
+                    PlaceSearchBar(
+                        onSelect = { place ->
+                            observationMapCenter = GeoPoint(place.latitude, place.longitude)
+                            observationMapZoom = place.zoom
+                            observationMapFocusRequest += 1
+                        },
+                        floating = true,
+                    ) {
+                        val filterOpen = mapSheetPane == MapSheetPane.FILTERS && (wide || mapSheetExpanded)
+                        Spacer(Modifier.width(6.dp))
+                        Box {
+                            Button(
+                                onClick = {
+                                    if (filterOpen) mapSheetPane = MapSheetPane.RECORDS
+                                    else { mapSheetPane = MapSheetPane.FILTERS; mapSheetExpanded = true }
+                                },
+                                colors = if (filterOpen) ButtonDefaults.buttonColors(containerColor = Color(0xFFD9D917), contentColor = Color(0xFF20250E))
+                                    else ButtonDefaults.buttonColors(containerColor = Color(0xF229301A), contentColor = Color.White),
+                                modifier = Modifier.heightIn(min = 52.dp),
+                            ) { Text("絞り込み") }
+                            if (activeFilters.isNotEmpty()) Text(
+                                "${activeFilters.size}",
+                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF20250E),
+                                modifier = Modifier.align(Alignment.TopEnd).clip(CircleShape)
+                                    .background(if (filterOpen) Color.White else Color(0xFFD9D917)).padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
                         }
-                        if (item.comment.isNotBlank()) Text(item.comment, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-                        val otherOwner = item.ownerAccountId.takeIf { it.isNotBlank() && it != serverSession?.accountId }
-                        val recordGroups = if (otherOwner == null) userTagGroups.toList() else {
-                            val theirs = sharedTagGroups.filter { it.ownerAccountId == otherOwner }.map { it.group }
-                            theirs + userTagGroups.filter { mine -> theirs.none { it.id == mine.id } }
-                        }
-                        val recordTags = recordGroups.flatMap { group ->
-                            val values = item.tagValues[group.id].orEmpty().toSet()
-                            group.tags.filter { it.name in values }
-                        }
-                        if (recordTags.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(top = 5.dp)) {
-                                items(recordTags) { tag ->
-                                    val tint = tagColor(tag.colorHex)
-                                    FilterChip(
-                                        selected = true,
-                                        onClick = {},
-                                        label = { Text(tag.name) },
-                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint.copy(alpha = .2f), selectedLabelColor = Color.White),
-                                        border = BorderStroke(1.dp, tint),
-                                    )
-                                }
-                            }
-                        }
-                        val publicPoint = item.mapPoint()
-                        TextButton(colors = readableTextButtonColors(), onClick = {
-                            val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${publicPoint.latitude},${publicPoint.longitude}")
-                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        }, modifier = Modifier.align(Alignment.End)) { Text("Googleマップで確認", color = Color.White) }
-                        val ownedByAnotherAccount = item.ownerAccountId.isNotBlank() && serverSession?.accountId != item.ownerAccountId
-                        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.End) {
-                            if (ownedByAnotherAccount) {
-                                Text("コミュニティの共有記録", color = MutedWhite, modifier = Modifier.padding(12.dp))
-                            } else {
-                                TextButton(colors = readableTextButtonColors(), onClick = {
-                                    if (serverSession?.communityMember != true) sharingMessage = "共有するには、コミュニティ画面から参加してください。"
-                                    else if (item.instant) sharingMessage = "インスタント投稿は共有できません。「編集」で名前とジャンルを入力して保存すると、共有できるようになります。"
-                                    else sharingTarget = item
-                                }) { Text(if (item.isShared) "共有を停止" else "共有する", color = if (item.isShared) Color(0xFFFFA0A0) else Color.White) }
-                                TextButton(colors = readableTextButtonColors(), onClick = { editingObservation = item }) { Text("編集", color = Color.White) }
-                                TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = item }) { Text("削除", color = Color(0xFFFF626B)) }
+                    }
+                    if (activeFilters.isNotEmpty()) {
+                        LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(activeFilters, key = { (groupId, option) -> groupId + "/" + option.key }) { (groupId, option) ->
+                                ActiveFilterChip(option.label, tagColor(option.colorHex)) { toggleGroupValue(groupId, option.key) }
                             }
                         }
                     }
                 }
-            } ?: Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(colors = readableButtonColors(), onClick = { showPhotoMenu = true }, modifier = Modifier.weight(1f)) { Text("観察を記録") }
-                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { showCreateTagGroup = true }, modifier = Modifier.weight(1f)) { Text("＋ タググループ") }
+
+                // 記録の一覧（スマホ：下のシート、幅の広い端末：左の一覧）
+                Surface(
+                    modifier = if (wide) Modifier.align(Alignment.TopStart).padding(12.dp).width(panelWidth).fillMaxHeight()
+                        else Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(sheetHeight),
+                    shape = if (wide) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    color = Color(0xFF181A14),
+                    contentColor = Color.White,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = .14f)),
+                ) {
+                    Column {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .then(if (wide) Modifier else Modifier
+                                    .draggable(
+                                        state = sheetDragState,
+                                        orientation = Orientation.Vertical,
+                                        onDragStopped = { velocity ->
+                                            val height = mapSheetDragHeight ?: targetHeight
+                                            mapSheetExpanded = when {
+                                                velocity < -400f -> true
+                                                velocity > 400f -> false
+                                                else -> height > (collapsedHeight + halfHeight) / 2
+                                            }
+                                            mapSheetDragHeight = null
+                                        },
+                                    )
+                                    .clickable(onClickLabel = if (mapSheetExpanded) "一覧を閉じる" else "一覧を開く") { mapSheetExpanded = !mapSheetExpanded })
+                                .padding(start = 16.dp, end = 16.dp, top = if (wide) 12.dp else 7.dp, bottom = 10.dp),
+                        ) {
+                            if (!wide) {
+                                Box(Modifier.align(Alignment.CenterHorizontally).size(width = 40.dp, height = 5.dp).clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = .35f)))
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${visibleObservations.size}件の記録", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                                    color = Color.White, modifier = Modifier.weight(1f))
+                                Text(if (selectedRecord != null) "選んだ記録から近い順" else "新しい順", style = MaterialTheme.typography.labelSmall, color = MutedWhite)
+                            }
+                        }
+                        if (wide || mapSheetExpanded || mapSheetDragHeight != null) {
+                            LazyColumn(
+                                Modifier.fillMaxWidth().weight(1f),
+                                state = mapListState,
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            ) {
+                                if (mapSheetPane == MapSheetPane.FILTERS) {
+                                    item(key = "filter-tools") {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("絞り込み", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
+                                            TextButton(colors = readableTextButtonColors(), onClick = { showCreateTagGroup = true }) { Text("＋ タググループ") }
+                                            Button(colors = readableButtonColors(), onClick = { mapSheetPane = MapSheetPane.RECORDS }) { Text("一覧に戻る") }
+                                        }
+                                    }
+                                    item(key = "filter-rows") {
+                                        Column {
+                                            LazyRow(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            ) {
+                                                items(allFilterGroups, key = { it.id }) { group ->
+                                                    val active = group.id in selectedGroupIds
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FilterChip(
+                                                            selected = active,
+                                                            onClick = {
+                                                                selectedGroupIds = selectedGroupIds.toMutableSet().apply {
+                                                                    if (!add(group.id)) remove(group.id)
+                                                                }
+                                                            },
+                                                            label = { Text(group.label) },
+                                                        )
+                                                        group.userGroup?.let { userGroup ->
+                                                            TextButton(colors = readableTextButtonColors(), onClick = { deleteGroupTarget = userGroup }) { Text("×", color = Color.White) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            allFilterGroups.filter { it.id in selectedGroupIds }.forEach { group ->
+                                                val options = optionsForGroup(accountObservations, group, communityMembers)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(group.label, style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(end = 4.dp))
+                                                    LazyRow(
+                                                        modifier = Modifier.weight(1f).padding(start = 0.dp, top = 1.dp, end = 8.dp, bottom = 1.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        items(options, key = { it.key }) { option ->
+                                                            val active = option.key in selectedGroupValues[group.id].orEmpty()
+                                                            val tint = tagColor(option.colorHex)
+                                                            FilterChip(
+                                                                selected = active,
+                                                                onClick = {
+                                                                    val values = selectedGroupValues[group.id].orEmpty().toMutableSet()
+                                                                    if (!values.add(option.key)) values.remove(option.key)
+                                                                    selectedGroupValues = selectedGroupValues.toMutableMap().apply {
+                                                                        if (values.isEmpty()) remove(group.id) else put(group.id, values)
+                                                                    }
+                                                                },
+                                                                label = { Text(option.label) },
+                                                                colors = FilterChipDefaults.filterChipColors(
+                                                                    selectedContainerColor = tint.copy(alpha = .2f),
+                                                                    selectedLabelColor = Color.White,
+                                                                ),
+                                                                border = BorderStroke(1.dp, tint.copy(alpha = if (active) .8f else .35f)),
+                                                            )
+                                                        }
+                                                    }
+                                                    group.userGroup?.let { userGroup ->
+                                                        TextButton(colors = readableTextButtonColors(), onClick = { manageTagGroupId = userGroup.id }) { Text("タグ管理") }
+                                                    }
+                                                }
+                                                if (options.isEmpty()) {
+                                                    Text("このグループにはまだタグがありません", style = MaterialTheme.typography.labelSmall, color = MutedWhite, modifier = Modifier.padding(bottom = 3.dp))
+                                                }
+                                            }
+                                            if (activeFilters.isNotEmpty()) {
+                                                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = {
+                                                    val groupIds = activeFilters.map { it.first }.toSet()
+                                                    selectedGroupValues = selectedGroupValues.filterKeys { it !in groupIds }
+                                                }, modifier = Modifier.padding(top = 8.dp)) { Text("絞り込みをすべて解除") }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    item(key = "record-tools") {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Spacer(Modifier.weight(1f))
+                                            TextButton(colors = readableTextButtonColors(), onClick = {
+                                                if (serverSession?.communityMember == true) {
+                                                    bulkShareSelection = emptySet()
+                                                    bulkShareStatus = ""
+                                                    showBulkShare = true
+                                                } else sharingMessage = "まとめて共有するにはコミュニティへの参加が必要です。"
+                                            }) { Text("まとめて共有", color = Color.White) }
+                                        }
+                                    }
+                                    if (selectedRecord != null) item(key = "selected-record") {
+                                        Column {
+                                            selectedRecord?.let { item ->
+                                                Card(
+                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { detailId = item.id },
+                                                    colors = CardDefaults.cardColors(containerColor = ObservationDark, contentColor = CardText),
+                                                    border = BorderStroke(1.dp, item.category.color.copy(alpha = .65f)),
+                                                ) {
+                                                    Column(Modifier.padding(10.dp)) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(11.dp))) {
+                                                                AsyncImage(
+                                                                    model = File(item.photoPath), contentDescription = item.name, contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)).border(3.dp, item.category.color, RoundedCornerShape(11.dp)),
+                                                                )
+                                                                OwnerAvatar(item, communityMembers.toList(), Modifier.align(Alignment.TopStart), onProfileClick = { profileId = it })
+                                                            }
+                                                            Spacer(Modifier.width(11.dp))
+                                                            Column(Modifier.weight(1f)) {
+                                                                Text((if (item.locationPrivate) "${item.prefecture}・場所非公開" else item.place.ifBlank { "撮影地点" }) + " · " + formatDate(item.dateMillis), style = MaterialTheme.typography.labelSmall, color = item.season.color)
+                                                                Text(item.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                                                if (item.instant) Text("インスタント投稿（共有するには「編集」で名前とジャンルを入力）",
+                                                                    style = MaterialTheme.typography.labelSmall, color = CardText)
+                                                                if (item.isShared && item.ownerAccountId.isNotBlank()) {
+                                                                    val displayName = communityMembers.firstOrNull { it.accountId == item.ownerAccountId }
+                                                                        ?.let { it.displayName.ifBlank { it.loginName } } ?: item.ownerLoginName.ifBlank { item.ownerAccountId }
+                                                                    Text("共有者：$displayName", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                                                                }
+                                                                val itemTimeBand = TimeBand.fromDate(item.dateMillis)
+                                                                Text("${item.category.label} · ${itemTimeBand.label}の観察", style = MaterialTheme.typography.bodySmall, color = CardText)
+                                                                val taxonomySummary = listOf(
+                                                                    "種 ${item.species}${item.speciesRelation?.let { "（${it.label}）" }.orEmpty()}", "属 ${item.genus}", "科 ${item.family}", "目 ${item.order}",
+                                                                ).filterNot { it.endsWith(" ") }.joinToString(" · ")
+                                                                if (taxonomySummary.isNotBlank()) Text(taxonomySummary, style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 2)
+                                                                if (item.speciesScientificName.isNotBlank()) Text("種の学名 ${item.speciesScientificName}", style = MaterialTheme.typography.labelSmall, color = CardText, maxLines = 1)
+                                                            }
+                                                        }
+                                                        if (item.comment.isNotBlank()) Text(item.comment, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                                                        val otherOwner = item.ownerAccountId.takeIf { it.isNotBlank() && it != serverSession?.accountId }
+                                                        val recordGroups = if (otherOwner == null) userTagGroups.toList() else {
+                                                            val theirs = sharedTagGroups.filter { it.ownerAccountId == otherOwner }.map { it.group }
+                                                            theirs + userTagGroups.filter { mine -> theirs.none { it.id == mine.id } }
+                                                        }
+                                                        val recordTags = recordGroups.flatMap { group ->
+                                                            val values = item.tagValues[group.id].orEmpty().toSet()
+                                                            group.tags.filter { it.name in values }
+                                                        }
+                                                        if (recordTags.isNotEmpty()) {
+                                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(top = 5.dp)) {
+                                                                items(recordTags) { tag ->
+                                                                    val tint = tagColor(tag.colorHex)
+                                                                    FilterChip(
+                                                                        selected = true,
+                                                                        onClick = {},
+                                                                        label = { Text(tag.name) },
+                                                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint.copy(alpha = .2f), selectedLabelColor = Color.White),
+                                                                        border = BorderStroke(1.dp, tint),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                            Button(colors = readableButtonColors(), onClick = { detailId = item.id }) { Text("詳細を見る") }
+                                                            OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { selectedId = null }) { Text("選択を解除") }
+                                                        }
+                                                        val publicPoint = item.mapPoint()
+                                                        TextButton(colors = readableTextButtonColors(), onClick = {
+                                                            val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${publicPoint.latitude},${publicPoint.longitude}")
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                        }, modifier = Modifier.align(Alignment.End)) { Text("Googleマップで確認", color = Color.White) }
+                                                        val ownedByAnotherAccount = item.ownerAccountId.isNotBlank() && serverSession?.accountId != item.ownerAccountId
+                                                        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.End) {
+                                                            if (ownedByAnotherAccount) {
+                                                                Text("コミュニティの共有記録", color = MutedWhite, modifier = Modifier.padding(12.dp))
+                                                            } else {
+                                                                TextButton(colors = readableTextButtonColors(), onClick = {
+                                                                    if (serverSession?.communityMember != true) sharingMessage = "共有するには、コミュニティ画面から参加してください。"
+                                                                    else if (item.instant) sharingMessage = "インスタント投稿は共有できません。「編集」で名前とジャンルを入力して保存すると、共有できるようになります。"
+                                                                    else sharingTarget = item
+                                                                }) { Text(if (item.isShared) "共有を停止" else "共有する", color = if (item.isShared) Color(0xFFFFA0A0) else Color.White) }
+                                                                TextButton(colors = readableTextButtonColors(), onClick = { editingObservation = item }) { Text("編集", color = Color.White) }
+                                                                TextButton(colors = readableTextButtonColors(), onClick = { deleteTarget = item }) { Text("削除", color = Color(0xFFFF626B)) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text(if (listRows.isEmpty()) "ほかの記録はありません" else "この記録から近い順",
+                                                style = MaterialTheme.typography.labelSmall, color = CardText, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+                                        }
+                                    }
+                                    if (visibleObservations.isEmpty()) item(key = "empty") {
+                                        Text(
+                                            if (accountObservations.isEmpty()) "まだ記録がありません。右下の「＋」から観察を記録できます。"
+                                            else "条件に合う記録はありません。絞り込みを変えてみてください。",
+                                            style = MaterialTheme.typography.bodyMedium, color = Color.White,
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                        )
+                                    }
+                                    items(listRows.take(mapListLimit), key = { it.first.id }) { (item, km) ->
+                                        val owner = item.takeIf { it.isShared && it.ownerAccountId.isNotBlank() && it.ownerAccountId != serverSession?.accountId }?.let { record ->
+                                            communityMembers.firstOrNull { it.accountId == record.ownerAccountId }?.let { it.displayName.ifBlank { it.loginName } }
+                                                ?: record.ownerLoginName.ifBlank { "共有者" }
+                                        }
+                                        val place = if (item.locationPrivate) "${item.prefecture}・場所非公開" else item.place
+                                        MapRecordRow(
+                                            photoPath = item.photoPath,
+                                            title = item.displayName,
+                                            subtitle = item.category.label + " · " + formatDate(item.dateMillis),
+                                            detail = listOfNotNull(owner, place.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                            distance = km?.let(::distanceLabel),
+                                            frameColor = item.category.color,
+                                        ) {
+                                            selectedId = item.id
+                                            val point = item.mapPoint()
+                                            mapRevealRequest = MapReveal(point.latitude, point.longitude, zoomIn = true)
+                                        }
+                                    }
+                                    if (listRows.size > mapListLimit) item(key = "more") {
+                                        OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { mapListLimit += 50 },
+                                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("さらに表示（残り${listRows.size - mapListLimit}件）") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 観察を記録：右下の＋ボタン（スマホではシートのすぐ上）
+                FloatingActionButton(
+                    onClick = { showPhotoMenu = true },
+                    containerColor = Color(0xFFD9D917),
+                    contentColor = Color(0xFF20250E),
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = if (wide) 16.dp else sheetHeight + 12.dp)
+                        .semantics { contentDescription = "観察を記録" },
+                ) { Text("＋", fontSize = 28.sp) }
             }
             }
         }
@@ -862,6 +1075,9 @@ private fun NatureAlbumApp() {
     if (showReleaseHistory) {
         ReleaseHistoryDialog(onDismiss = { showReleaseHistory = false })
     }
+
+    // 公開サイトに新しい版のAPKがあれば知らせる
+    AppUpdatePrompt()
 
     LaunchedEffect(selectedTab, serverSession?.token, serverSession?.communityMember) {
         if (selectedTab !in setOf(MainTab.MAP, MainTab.ENCYCLOPEDIA) || serverSession?.communityMember != true) return@LaunchedEffect
@@ -959,6 +1175,9 @@ private fun NatureAlbumApp() {
                     observationMapZoom = 13f
                     observationMapFocusRequest += 1
                     selectedId = observation.id
+                    mapSheetPane = MapSheetPane.RECORDS
+                    mapSheetExpanded = true
+                    mapRevealRequest = MapReveal(point.latitude, point.longitude, zoomIn = true)
                     detailId = null
                     selectedTab = MainTab.MAP
                 },
@@ -1068,11 +1287,17 @@ private fun NatureAlbumApp() {
     capturedPhoto?.let { uri ->
         AlertDialog(
             onDismissRequest = { if (!instantSaving) capturedPhoto = null },
-            title = { Text("撮影した写真") },
+            title = { Text(if (capturedFromGallery) "選んだ写真" else "撮影した写真") },
             text = {
+                // 端末の写真に位置情報がないときは、インスタント投稿は現在地で保存すると先に知らせる
+                val missingLocation = remember(uri) { capturedFromGallery && readPhotoMetadata(context, uri).location == null }
                 Column {
                     Text("インスタント投稿：場所と日時だけで、自分の地図にすぐ保存します。名前やジャンルは、あとから「編集」で入力できます。")
                     Text("インスタント投稿のままでは共有できません。", color = CardText, modifier = Modifier.padding(top = 8.dp))
+                    if (missingLocation) Text(
+                        "この写真には位置情報がありません。インスタント投稿は現在地で保存します。別の場所で撮った写真なら「詳しく記録する」から地図で場所を選んでください。",
+                        color = Color.White, modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             },
             confirmButton = {
@@ -2462,6 +2687,9 @@ private fun OsmMap(
     onMapTap: (GeoPoint) -> Unit,
     onPinTap: (String) -> Unit,
     onPinOwnerTap: (String) -> Unit = {},
+    selectedPinId: String? = null,
+    insets: MapInsets = MapInsets(),
+    revealRequest: MapReveal? = null,
 ) {
     val context = LocalContext.current
     val latestOnMapTap by rememberUpdatedState(onMapTap)
@@ -2584,6 +2812,18 @@ private fun OsmMap(
             }.toString()
             webView.evaluateJavascript("window.moriSetPins(JSON.parse(${org.json.JSONObject.quote(json)}));", null)
         }
+    }
+    LaunchedEffect(webView, mapReady, selectedPinId) {
+        if (mapReady) webView.evaluateJavascript("window.moriSelectPin && window.moriSelectPin(${org.json.JSONObject.quote(selectedPinId.orEmpty())});", null)
+    }
+    LaunchedEffect(webView, mapReady, insets) {
+        if (mapReady) webView.evaluateJavascript(
+            "window.moriSetInsets && window.moriSetInsets(${insets.top},${insets.right},${insets.bottom},${insets.left});", null)
+    }
+    LaunchedEffect(webView, mapReady, revealRequest) {
+        val request = revealRequest
+        if (mapReady && request != null) webView.evaluateJavascript(
+            "window.moriReveal && window.moriReveal(${request.latitude},${request.longitude},${request.zoomIn});", null)
     }
     AndroidView(factory = { webView }, modifier = modifier)
 }

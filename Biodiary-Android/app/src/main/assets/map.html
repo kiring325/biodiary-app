@@ -17,6 +17,12 @@
     .owner-avatar { position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; border: 2px solid white; background: #457845; color: white; display: grid; place-items: center; font: bold 10px sans-serif; overflow: hidden; }
     .owner-avatar img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .photo-pin.empty { display:flex; align-items:center; justify-content:center; color:#426b50; font-size:23px; }
+    .leaflet-marker-icon.is-selected .photo-pin { transform: scale(1.18); transform-origin: 0 100%; box-shadow: 0 0 0 3px #d9d917, 0 4px 12px #000a; }
+    /* 地図の上に重なる部品（検索欄・一覧）の分だけ、拡大ボタンや帰属表示をずらす */
+    .leaflet-top { top: var(--inset-top, 0px); }
+    .leaflet-bottom { bottom: var(--inset-bottom, 0px); }
+    .leaflet-left { left: var(--inset-left, 0px); }
+    .leaflet-right { right: var(--inset-right, 0px); }
   </style>
 </head>
 <body>
@@ -81,8 +87,33 @@
       }, 1000);
       map.on('click', event => Biodiary.onMapTap(event.latlng.lat, event.latlng.lng));
       window.moriSetCenter = (lat, lng, zoom) => map.setView([lat, lng], zoom);
+      // 重なっている部品の大きさ（CSS px）。選んだ記録を、見えている範囲に出すのに使う
+      let insets = { top: 0, right: 0, bottom: 0, left: 0 };
+      window.moriSetInsets = (top, right, bottom, left) => {
+        insets = { top, right, bottom, left };
+        for (const [key, value] of Object.entries(insets)) mapRoot.style.setProperty('--inset-' + key, value + 'px');
+      };
+      // 選んだ記録の写真ピンを、見えている範囲（重なっている部品を除いた部分）の真ん中に出す。
+      // zoomIn=true のとき（一覧や図鑑から選んだとき）は、少なくとも12まで拡大する
+      window.moriReveal = (lat, lng, zoomIn) => {
+        const zoom = zoomIn ? Math.max(map.getZoom(), 12) : map.getZoom(), size = map.getSize();
+        // ピンは場所の点から右上に写真が出るので、写真の真ん中（右に27px・上に27px）を基準にする
+        const photo = map.project([lat, lng], zoom).add([27, -27]);
+        const visibleCenter = L.point((insets.left + size.x - insets.right) / 2, (insets.top + size.y - insets.bottom) / 2);
+        map.setView(map.unproject(photo.add(size.divideBy(2)).subtract(visibleCenter), zoom), zoom);
+      };
+      const markers = new Map();
+      let selectedPin = '';
+      window.moriSelectPin = id => {
+        selectedPin = id || '';
+        markers.forEach((marker, key) => {
+          marker.getElement()?.classList.toggle('is-selected', key === selectedPin);
+          marker.setZIndexOffset(key === selectedPin ? 1000 : 0);
+        });
+      };
       window.moriSetPins = records => {
         pins.clearLayers();
+        markers.clear();
         records.forEach(pin => {
           const contents = pin.photo
             ? `<img src="${pin.photo}" alt="">`
@@ -96,12 +127,14 @@
             iconSize: [54, 54],
             iconAnchor: [0, 54]
           });
-          L.marker([pin.lat, pin.lng], { icon }).addTo(pins)
-            .on('click', event => {
+          const marker = L.marker([pin.lat, pin.lng], { icon }).addTo(pins);
+          markers.set(pin.id, marker);
+          marker.on('click', event => {
               if (event.originalEvent?.target?.closest?.('.owner-avatar')) Biodiary.onPinOwnerTap(pin.id);
               else Biodiary.onPinTap(pin.id);
             });
         });
+        window.moriSelectPin(selectedPin);
       };
       setTimeout(() => {
         try { map.invalidateSize(); Biodiary.onMapReady(); }

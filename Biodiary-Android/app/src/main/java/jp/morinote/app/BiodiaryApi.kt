@@ -572,14 +572,11 @@ object BiodiaryApi {
                     }
                     field("metadata", data.toString())
                     photos.forEachIndexed { index, photo ->
-                        val mime = if (observation.locationPrivate) "image/jpeg" else when (photo.extension.lowercase()) {
-                            "png" -> "image/png"; "webp" -> "image/webp"; else -> "image/jpeg"
-                        }
+                        // 送る写真からは、いつも撮影情報（位置・機種など）を外す。地図で場所を動かした記録でも、写真から元の場所が分からないようにするため
+                        val body = shareablePhoto(photo)
                         val fieldName = if (index == 0) "photo" else "photo${index + 1}"
-                        val filename = if (observation.locationPrivate) "observation.jpg" else photo.name
-                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$fieldName\"; filename=\"$filename\"\r\nContent-Type: $mime\r\n\r\n".toByteArray(Charsets.UTF_8))
-                        if (observation.locationPrivate) output.write(photoWithoutExif(photo))
-                        else photo.inputStream().use { it.copyTo(output) }
+                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$fieldName\"; filename=\"observation${index + 1}.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
+                        output.write(body)
                         output.write("\r\n".toByteArray(Charsets.UTF_8))
                     }
                     output.write("--$boundary--\r\n".toByteArray(Charsets.UTF_8))
@@ -636,6 +633,14 @@ object BiodiaryApi {
         put("speciesScientificName", item.speciesScientificName); put("speciesRelation", item.speciesRelation?.name.orEmpty()); put("genus", item.genus); put("family", item.family); put("order", item.order)
         put("tags", JSONArray(item.tags))
         put("tagValues", JSONObject().apply { item.tagValues.forEach { (key, values) -> put(key, JSONArray(values)) } })
+    }
+
+    // 共有する写真の中身。JPEG は画質を落とさずに撮影情報だけ外し（向きは残す）、それ以外の形式は描き直して JPEG にする
+    private fun shareablePhoto(file: File): ByteArray {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return PhotoPrivacy.jpegWithoutMetadata(file.readBytes(), orientation) ?: photoWithoutExif(file)
     }
 
     private fun photoWithoutExif(file: File): ByteArray {

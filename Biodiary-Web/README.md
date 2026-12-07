@@ -36,3 +36,11 @@ HTTPS（または localhost）で配信してください。カメラ・位置�
 ## ライセンス表記
 
 Leaflet のライセンスは [assets/LEAFLET-LICENSE.txt](assets/LEAFLET-LICENSE.txt) を参照してください。地図データは © OpenStreetMap contributors です。
+
+## Android 版の更新のお知らせ
+
+Android 版は、起動したとき（前面に戻ったときも6時間に1回まで）に公開サイトの `app-version.json` を読み、入っているアプリより `versionCode` が大きければ「新しい版があります」と知らせて、`Biodiary-latest.apk` のダウンロードへ案内します。
+
+- `app-version.json` は `node shared/sync.mjs` で作られます。手で直さないでください。
+- **`app-version.json` と `Biodiary-latest.apk` は必ず同時に公開してください。** 版を上げたのに APK を差し替え忘れると、古い APK へ案内してしまいます。
+- 上書きで更新できるのは、前の版と同じ署名鍵で作った APK だけです。署名鍵が変わると、利用者はアンインストールが必要になり、端末の記録が消えます。
