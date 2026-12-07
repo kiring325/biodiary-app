@@ -405,7 +405,12 @@ object BiodiaryApi {
             for (index in 0 until batch.length()) items.put(batch.getJSONObject(index))
             offset += batchLength
         } while (batchLength == 200)
+        // 自分のタググループは手元の内容を正とし、手元にない（新しい端末など）かつ削除していないものだけ復元する。
+        // 他のメンバーのタググループは表示用に別保存し、自分の一覧には加えない
         val tagGroups = TagGroupStore.load(context).associateBy { it.id }.toMutableMap()
+        val deletedGroupIds = TagGroupStore.loadDeletedIds(context)
+        val sharedGroups = SharedTagGroupStore.load(context)
+            .associateBy { it.ownerAccountId to it.group.id }.toMutableMap()
         val existingById = ObservationStore.load(context).associateBy { it.id }
         var photoCount = 0
         var failedPhotos = 0
@@ -420,7 +425,14 @@ object BiodiaryApi {
                         TagDefinition(tag.optString("name"), tag.optString("colorHex", "#719B78"))
                     }
                     val id = group.optString("id")
-                    if (id.isNotBlank()) tagGroups[id] = UserTagGroup(id, group.optString("name"), tags)
+                    if (id.isBlank()) continue
+                    val owner = item.optJSONObject("owner")?.optString("accountId").orEmpty()
+                    val definition = UserTagGroup(id, group.optString("name"), tags)
+                    if (owner == session.accountId) {
+                        if (id !in tagGroups && id !in deletedGroupIds) tagGroups[id] = definition
+                    } else if (owner.isNotBlank()) {
+                        sharedGroups[owner to id] = SharedTagGroup(owner, definition)
+                    }
                 }
             }
             val id = item.optString("id")
@@ -490,6 +502,7 @@ object BiodiaryApi {
             } else local.add(serverItem)
         }
         TagGroupStore.save(context, tagGroups.values.toList())
+        SharedTagGroupStore.save(context, sharedGroups.values.toList())
         ObservationStore.replaceAll(context, local)
         val retainedPaths = local.flatMap { it.photoPaths }.toSet()
         obsoletePaths.filterNot { it in retainedPaths }.forEach { File(it).delete() }

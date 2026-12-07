@@ -264,6 +264,7 @@ private fun NatureAlbumApp() {
     val guidePreferences = remember { context.getSharedPreferences("biodiary_onboarding_guide", Context.MODE_PRIVATE) }
     val observations = remember { mutableStateListOf<Observation>() }
     val userTagGroups = remember { mutableStateListOf<UserTagGroup>() }
+    val sharedTagGroups = remember { mutableStateListOf<SharedTagGroup>() }
     val communityMembers = remember { mutableStateListOf<CommunityMember>().apply { addAll(CommunityMemberStore.load(context)) } }
     var selectedGroupIds by remember { mutableStateOf(setOf(BuiltInGroup.SEASON.id, BuiltInGroup.TIME.id)) }
     var selectedGroupValues by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
@@ -311,6 +312,8 @@ private fun NatureAlbumApp() {
             val synchronized = BiodiaryApi.syncObservations(context, activeSession)
             userTagGroups.clear()
             userTagGroups.addAll(TagGroupStore.load(context))
+            sharedTagGroups.clear()
+            sharedTagGroups.addAll(SharedTagGroupStore.load(context))
             observations.clear()
             observations.addAll(synchronized.observations)
             val members = runCatching { BiodiaryApi.communityMembers(context, activeSession) }
@@ -416,6 +419,7 @@ private fun NatureAlbumApp() {
 
     LaunchedEffect(Unit) {
         userTagGroups.addAll(TagGroupStore.load(context))
+        sharedTagGroups.addAll(SharedTagGroupStore.load(context))
         val legacyValues = ObservationStore.load(context).flatMap { it.tagValues[TagGroupStore.LEGACY_GROUP_ID].orEmpty() }.distinct()
         if (legacyValues.isNotEmpty() && userTagGroups.none { it.id == TagGroupStore.LEGACY_GROUP_ID }) {
             val legacyGroup = UserTagGroup(
@@ -799,7 +803,12 @@ private fun NatureAlbumApp() {
                             }
                         }
                         if (item.comment.isNotBlank()) Text(item.comment, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-                        val recordTags = userTagGroups.flatMap { group ->
+                        val otherOwner = item.ownerAccountId.takeIf { it.isNotBlank() && it != serverSession?.accountId }
+                        val recordGroups = if (otherOwner == null) userTagGroups.toList() else {
+                            val theirs = sharedTagGroups.filter { it.ownerAccountId == otherOwner }.map { it.group }
+                            theirs + userTagGroups.filter { mine -> theirs.none { it.id == mine.id } }
+                        }
+                        val recordTags = recordGroups.flatMap { group ->
                             val values = item.tagValues[group.id].orEmpty().toSet()
                             group.tags.filter { it.name in values }
                         }
@@ -1005,6 +1014,7 @@ private fun NatureAlbumApp() {
                         observations.clear()
                         observations.addAll(updatedObservations)
                         userTagGroups.removeAll { it.id == target.id }
+                        TagGroupStore.markDeleted(context, target.id)
                         selectedGroupIds = selectedGroupIds - target.id
                         selectedGroupValues = selectedGroupValues - target.id
                         TagGroupStore.save(context, userTagGroups.toList())
