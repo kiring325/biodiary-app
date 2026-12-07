@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +51,9 @@ private val CalLate = Color(0xFFF0B07A)
 // 図鑑と「同じ生きもの」の名前：カレンダーと同じく和名→名前。どちらもなければ学名
 internal fun Observation.bookLabel(): String = species.trim().ifEmpty { name.trim() }.ifEmpty { speciesScientificName.trim() }
 internal fun Observation.creatureKey(): String = normalizeCreatureName(bookLabel())
+// 生きものの名前で探す：名前・種（和名）・学名・属・科を、ひらがなとカタカナ・全角と半角の違いなしで比べる。query は normalizeCreatureName 済み
+internal fun Observation.matchesCreatureQuery(query: String): Boolean =
+    query.isEmpty() || normalizeCreatureName(name + species + speciesScientificName + genus + family).contains(query)
 
 // 記録をカレンダーで使う形にする。インスタント投稿と名前のない記録は入れない
 internal fun Observation.creatureRecord(): CreatureRecord? {
@@ -65,10 +69,18 @@ internal fun CalendarScreen(observations: List<Observation>, ownAccountId: Strin
     var community by rememberSaveable { mutableStateOf(false) }
     var year by rememberSaveable { mutableIntStateOf(thisYear) }
     var gridAllYears by rememberSaveable { mutableStateOf(true) }
-    val groups = remember(observations, ownAccountId, community) {
-        groupByCreature(observations.filter { record ->
+    var search by rememberSaveable { mutableStateOf("") }
+    val query = normalizeCreatureName(search)
+    val allRecords = remember(observations, ownAccountId, community) {
+        observations.filter { record ->
             if (community) record.isShared else record.ownerAccountId.ifBlank { record.localAccountId } == ownAccountId
-        }.mapNotNull { it.creatureRecord() })
+        }
+    }
+    val anyRecords = remember(allRecords) { allRecords.any { it.creatureRecord() != null } }
+    // 名前で探しているときは、合う記録のある生きものだけにする（まとめ方はそのまま）
+    val groups = remember(allRecords, query) {
+        val matchingKeys = allRecords.filter { it.matchesCreatureQuery(query) }.mapNotNull { it.creatureRecord()?.key }.toSet()
+        groupByCreature(allRecords.mapNotNull { it.creatureRecord() }).filter { query.isEmpty() || it.key in matchingKeys }
     }
     val sightings = remember(groups, year) { firstSightings(groups, year) }
     val grid = remember(groups, year, gridAllYears) { phenology(groups, if (gridAllYears) null else year) }
@@ -92,6 +104,13 @@ internal fun CalendarScreen(observations: List<Observation>, ownAccountId: Strin
             "種（和名）が入っている記録は和名で、入っていない記録は名前でまとめます。ひらがなとカタカナは同じものとして扱います。インスタント投稿は入りません。",
             style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(vertical = 8.dp),
         )
+        OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("生きものの名前で探す（ひらがなでも可）") },
+            colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        if (groups.isEmpty() && anyRecords && query.isNotEmpty()) {
+            Text("その名前の生きものは見つかりませんでした。", color = Color.White, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))
+            return@Column
+        }
         if (groups.isEmpty()) {
             Text(if (community) "共有された記録がまだありません。" else "名前の入った自分の記録がまだありません。",
                 color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))

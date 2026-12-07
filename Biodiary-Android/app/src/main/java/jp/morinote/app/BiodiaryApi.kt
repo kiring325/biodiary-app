@@ -156,7 +156,7 @@ object BiodiaryApi {
             requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
         }
 
-    suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
+    internal suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
         request(session.baseUrl, "/api/v1/survey-spots/$id", "DELETE", token = session.token)
         Unit
     }

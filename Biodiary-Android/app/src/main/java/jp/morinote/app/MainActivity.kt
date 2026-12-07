@@ -86,6 +86,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -101,6 +102,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -545,7 +547,7 @@ private fun NatureAlbumApp() {
             fun initialOf(accountId: String) =
                 memberById[accountId]?.let { it.displayName.ifBlank { it.loginName }.firstOrNull()?.uppercase() } ?: "?"
             val ownAccountId = serverSession?.accountId.orEmpty()
-            // 100m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいもの。右上に「+n」、左上に投稿した人のアイコン
+            // 250m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいもの。右上に「+n」、左上に投稿した人のアイコン
             clusterByDistance(
                 visibleObservations,
                 latitude = { it.mapPoint().latitude },
@@ -1821,8 +1823,12 @@ private fun CatalogScreen(
     val visible = if (selectedOwners.isEmpty()) observations else observations.filter {
         it.isShared && it.ownerAccountId in selectedOwners
     }
+    // 生きものの名前で探す（ひらがなとカタカナの違いなし）
+    var search by rememberSaveable { mutableStateOf("") }
+    val query = normalizeCreatureName(search)
+    val searched = if (query.isEmpty()) visible else visible.filter { it.matchesCreatureQuery(query) }
     // カレンダーと同じまとめ方。見出しには、いちばん多く使われている書き方を出す
-    val entries = visible.groupBy { it.category to it.creatureKey() }.map { (key, records) ->
+    val entries = searched.groupBy { it.category to it.creatureKey() }.map { (key, records) ->
         CatalogEntry(
             name = if (key.second.isEmpty()) "名前未入力" else records.groupingBy { it.bookLabel() }.eachCount().entries
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key,
@@ -1848,6 +1854,13 @@ private fun CatalogScreen(
             Column(Modifier.padding(horizontal = 11.dp, vertical = 12.dp)) {
                 SectionTitle("生きもの図鑑")
                 Text("写真をタップすると記録を開きます", style = MaterialTheme.typography.bodySmall, color = MutedWhite)
+                OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("生きものの名前で探す（ひらがなでも可）") },
+                    colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
+        if (query.isNotEmpty() && entries.isEmpty() && visible.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("その名前の生きものは見つかりませんでした。", modifier = Modifier.padding(16.dp))
             }
         }
         if (members.isNotEmpty()) {
@@ -1884,8 +1897,9 @@ private fun CatalogScreen(
             }
         }
         // まだ記録のないジャンルも見出しを出す（旧記録のジャンルは記録があるときだけ）
+        // 名前で探しているときは、見つかったジャンルだけを出す
         LifeCategory.entries.filter { category ->
-            category in LifeCategory.selectableEntries || entries.any { it.representative.category == category }
+            (query.isEmpty() && category in LifeCategory.selectableEntries) || entries.any { it.representative.category == category }
         }.forEach { category ->
             val categoryEntries = entries.filter { it.representative.category == category }
             val isCollapsed = category.name in collapsed
