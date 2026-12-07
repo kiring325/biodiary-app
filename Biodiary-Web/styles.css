@@ -277,3 +277,41 @@ body.map-mode{overflow:hidden}
 .photo-pin{overflow:visible}
 .photo-pin>.owner-avatar,.photo-pin>.owner-avatars{top:-9px;left:-9px}
 .pin-count{top:-9px;right:-11px}
+/* 下のメニュー：6つになったので、狭い画面では横に送れるようにする。隠れている側には矢印を出す */
+.bottom-nav{display:block;padding-left:0;padding-right:0}
+.nav-scroll{display:flex;gap:clamp(0px,2vw,36px);width:max-content;max-width:100%;height:54px;margin:0 auto;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;padding:0 8px}
+.nav-scroll::-webkit-scrollbar{display:none}
+.nav-scroll .nav-item{flex:0 0 auto;min-width:68px;scroll-snap-align:center;padding:0 4px}
+.nav-arrow{position:absolute;top:7px;height:54px;width:30px;border:0;z-index:2;color:var(--gold);font-size:24px;font-weight:700;line-height:1;padding:0}
+.nav-arrow.left{left:0;background:linear-gradient(90deg,#29301a 55%,#29301a00)}
+.nav-arrow.right{right:0;background:linear-gradient(270deg,#29301a 55%,#29301a00)}
+.nav-arrow[hidden]{display:none}
+@media(max-width:360px){.nav-scroll .nav-item{min-width:62px}}
+/* カレンダー */
+.calendar-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.segmented{display:inline-flex;border:1px solid #ffffff45;border-radius:999px;padding:3px;background:#181a14}
+.segmented button{border:0;background:transparent;color:#fff;border-radius:999px;padding:7px 13px;font-size:12px;white-space:nowrap}
+.segmented button.active{background:var(--gold);color:#20250e;font-weight:700}
+.segmented.small button{padding:5px 10px;font-size:11px}
+.year-stepper{display:flex;align-items:center;gap:8px}
+.year-stepper strong{min-width:64px;text-align:center}
+.year-stepper button:disabled{opacity:.35;cursor:default}
+.calendar-card h2{margin-bottom:4px}
+.cal-row{display:grid;grid-template-columns:minmax(0,1fr) 52px 52px 96px;gap:6px;align-items:center;width:100%;padding:9px 2px;border:0;border-top:1px solid #ffffff1c;background:transparent;color:#fff;text-align:left;font-size:13px}
+.cal-row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--gold);font-weight:650}
+.cal-head{font-size:10px;color:#dfe6d6;border-top:0;padding-top:2px}
+.cal-date{text-align:center;font-variant-numeric:tabular-nums}
+.cal-prev{color:#cfd8c4}
+.cal-compare{font-size:11px;text-align:right}
+.cal-early{color:#9fe0a8}.cal-late{color:#f0b07a}.cal-same{color:#fff}.cal-new{color:var(--gold)}.cal-muted{color:#c6cfbb}
+.cal-subhead{font-size:12px;margin:16px 0 4px;color:#fff}
+.phenology{overflow-x:auto;margin-top:8px}
+.ph-row{display:grid;grid-template-columns:minmax(68px,1fr) repeat(12,minmax(15px,26px));gap:2px;align-items:center;min-width:280px;margin-bottom:2px}
+.ph-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;padding-right:6px;position:sticky;left:0;background:#29301a}
+.ph-head span{font-size:10px;color:#dfe6d6;text-align:center}
+.ph-head span:first-child{text-align:left}
+.ph-head span.now{color:var(--gold);font-weight:700}
+.ph-cell{height:18px;border-radius:4px;background:#ffffff10}
+.ph-cell.lv1{background:#d9d91755}.ph-cell.lv2{background:#d9d917a8}.ph-cell.lv3{background:#d9d917}
+.ph-cell.now{outline:1px solid #ffffff70;outline-offset:-1px}
+@media(max-width:420px){.cal-row{grid-template-columns:minmax(0,1fr) 44px 44px 78px;font-size:12px}}

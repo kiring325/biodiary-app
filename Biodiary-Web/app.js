@@ -74,7 +74,7 @@
     document.addEventListener('click',event=>{const button=event.target.closest('[data-profile]');if(!button||button.disabled)return;event.preventDefault();event.stopPropagation();showMemberProfile(button.dataset.profile,button.closest('.modal')?.dataset.observationId||null);},true);
     $('#release-history-button').onclick=showReleaseHistory;
     $('#release-history-button').textContent='ver'+SHARED.version;$('#release-history-button').setAttribute('aria-label',`ver${SHARED.version}の更新履歴を開く`);
-    $$('.nav-item').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));
+    $$('.nav-item').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));initNavScroll();initCalendar();
     $('#bulk-share').onclick=openBulkShare;$('#add-observation').onclick=openRecordMenu;$('#book-add').onclick=openRecordMenu;$('#map-new-tag-group').onclick=()=>editGroup();
     $('#book-search').oninput=renderBook;
     document.addEventListener('click',e=>{const toggle=e.target.closest('[data-row-toggle]');if(toggle){e.stopPropagation();toggleFilterRow(toggle.dataset.rowToggle);}},true);
@@ -394,7 +394,7 @@
   function renderCommunity(){const root=$('#community-members');renderCommunitySession();if(!communitySession){root.innerHTML='<p class="account-note">アカウントにログインしてください。</p>';return;}if(!communitySession.communityMember){root.innerHTML='<p class="account-note">参加前でも地図と図鑑を利用できます。</p>';return;}root.innerHTML=communityMembers.length?communityMembers.map(m=>`<article class="community-member"><button type="button" class="member-avatar" data-profile="${esc(m.accountId)}" aria-label="${esc(m.displayName||m.loginName)}のプロフィール">${m.avatarDataUrl?`<img src="${m.avatarDataUrl}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1).toUpperCase())}</button><div><strong>${esc(m.displayName||m.loginName)}</strong><small>アカウントID：${esc(m.accountId)}</small>${m.avatarUrl&&!m.avatarDataUrl?'<small>アイコンを読み込めませんでした</small>':''}<p>${esc(m.message||'ひとことはまだありません')}</p></div></article>`).join(''):'<p class="account-note">メンバー情報を読み込んでいます。更新を押してください。</p>';}
   function resizeAvatar(source){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(source),image=new Image();image.onload=()=>{const side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);URL.revokeObjectURL(url);canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('アイコンを処理できませんでした')),'image/jpeg',.82);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('アイコンを読み込めませんでした'));};image.src=url;});}
   async function uploadAvatar(source){if(!communitySession)throw new Error('アカウントにログインしてください');const blob=source instanceof Blob?source:await(await fetch(source)).blob();const compact=await resizeAvatar(blob),form=new FormData();form.append('avatar',compact,'avatar.jpg');const upload=await piFetch('/api/v1/account/me/avatar',{method:'PUT',body:form});const result=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(result.error||`アイコンの保存に失敗しました（${upload.status}）`);if(!result.account?.avatarUrl)throw new Error('サーバーがアイコンの保存を確認できませんでした');const response=await serverRequest('/api/v1/account/me/avatar-updated',{method:'POST'});return response.account;}
-  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;document.body.classList.toggle('map-mode',id==='map-view');placeSyncBanner(id);$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
+  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;document.body.classList.toggle('map-mode',id==='map-view');placeSyncBanner(id);$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='calendar-view')renderCalendar();if(id==='survey-view'&&typeof renderSurvey==='function')renderSurvey();revealNavItem(id);if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
   // 地図の絞り込み（Android版と同じ作り）：上の列で絞り込みの種類を選び、選んだ種類のタグの列だけを出す
   const FILTER_GROUPS_KEY='biodiary-map-filter-groups';
   const selectedFilterGroups=(()=>{try{const saved=JSON.parse(localStorage.getItem(FILTER_GROUPS_KEY)||'null');if(Array.isArray(saved))return new Set(saved.map(String));}catch{}return new Set(['season','time']);})();
@@ -468,6 +468,61 @@
     });
     if(selectedMapId&&!list.some(o=>o.id===selectedMapId))selectedMapId='';
     highlightSelectedPin();renderMapSheet(matched,list);renderActiveFilters();
+  }
+  // ---- 下のメニュー：狭い画面では横に送れるようにし、隠れている側に矢印を出す ----
+  function updateNavArrows(){const scroller=$('.nav-scroll');if(!scroller)return;const max=scroller.scrollWidth-scroller.clientWidth;$('.nav-arrow.left').hidden=scroller.scrollLeft<=2;$('.nav-arrow.right').hidden=scroller.scrollLeft>=max-2;}
+  function initNavScroll(){const scroller=$('.nav-scroll');if(!scroller)return;scroller.addEventListener('scroll',updateNavArrows,{passive:true});window.addEventListener('resize',updateNavArrows);
+    $('.nav-arrow.left').onclick=()=>scroller.scrollBy({left:-scroller.clientWidth*.6,behavior:'smooth'});$('.nav-arrow.right').onclick=()=>scroller.scrollBy({left:scroller.clientWidth*.6,behavior:'smooth'});requestAnimationFrame(updateNavArrows);}
+  function revealNavItem(id){const scroller=$('.nav-scroll'),item=$(`.nav-item[data-view="${id}"]`);if(!scroller||!item)return;const left=item.offsetLeft-scroller.offsetLeft,right=left+item.offsetWidth;if(left<scroller.scrollLeft)scroller.scrollTo({left:left-24,behavior:'smooth'});else if(right>scroller.scrollLeft+scroller.clientWidth)scroller.scrollTo({left:right-scroller.clientWidth+24,behavior:'smooth'});requestAnimationFrame(updateNavArrows);}
+  // ---- 生きものの名前でまとめる：種（和名）があれば和名、なければ名前。ひらがなとカタカナ、全角と半角、空白の有無は同じものとして扱う ----
+  function normalizeCreatureName(value){return String(value||'').normalize('NFKC').replace(/[\s　]+/g,'').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).toLowerCase();}
+  const creatureLabel=o=>String(o.species||'').trim()||String(o.name||'').trim();
+  const creatureKey=o=>o.instant?'':normalizeCreatureName(creatureLabel(o));
+  // 同じ生きものの記録をまとめる。見出しには、いちばん多く使われている書き方を出す
+  function groupByCreature(list){const groups=new Map();for(const o of list){const key=creatureKey(o);if(!key)continue;let g=groups.get(key);if(!g){g={key,labels:new Map(),records:[]};groups.set(key,g);}g.records.push(o);const label=creatureLabel(o);g.labels.set(label,(g.labels.get(label)||0)+1);}
+    for(const g of groups.values())g.label=[...g.labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];return [...groups.values()];}
+  // ---- カレンダー：初見日（その年に初めて見た日、去年との比べ）と出現暦（どの月に見られるか） ----
+  let calendarScope='own',calendarYear=new Date().getFullYear(),calendarGridYears='all';
+  const MONTH_LABELS=['1','2','3','4','5','6','7','8','9','10','11','12'];
+  // 年をまたいで比べるため、月日だけを同じ年（うるう年の2000年）の日付にする
+  const monthDayValue=t=>{const d=new Date(t);return Date.UTC(2000,d.getMonth(),d.getDate());};
+  const recordYear=t=>new Date(t).getFullYear();
+  const shortDate=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()}`;};
+  function calendarRecords(){return observations.filter(o=>!o.instant&&Number(o.date)>0&&creatureKey(o)&&(calendarScope==='own'?isOwnObservation(o):o.isShared));}
+  function firstRecordIn(group,year){let first=null;for(const o of group.records)if(recordYear(o.date)===year&&(!first||Number(o.date)<Number(first.date)))first=o;return first;}
+  function initCalendar(){
+    $$('[data-calendar-scope]').forEach(b=>b.onclick=()=>{calendarScope=b.dataset.calendarScope;$$('[data-calendar-scope]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});renderCalendar();});
+    $('#calendar-prev').onclick=()=>{calendarYear--;renderCalendar();};$('#calendar-next').onclick=()=>{calendarYear++;renderCalendar();};
+  }
+  function firstSightingRow(group,current,previous,isNew){
+    let compare;
+    if(current&&previous){const diff=Math.round((monthDayValue(current.date)-monthDayValue(previous.date))/86400000);compare=diff===0?'<span class="cal-same">去年と同じ日</span>':diff<0?`<span class="cal-early">${-diff}日早い</span>`:`<span class="cal-late">${diff}日遅い</span>`;}
+    else if(current)compare=isNew?'<span class="cal-new">初めての記録</span>':'<span class="cal-muted">去年は記録なし</span>';
+    else compare='<span class="cal-muted">今年はまだ</span>';
+    const open=(current||previous).id;
+    return `<button type="button" class="cal-row" data-open="${esc(open)}"><strong>${esc(group.label)}</strong><span class="cal-date">${current?shortDate(current.date):'—'}</span><span class="cal-date cal-prev">${previous?shortDate(previous.date):'—'}</span><span class="cal-compare">${compare}</span></button>`;
+  }
+  function renderCalendar(){
+    const root=$('#calendar-content');if(!root)return;
+    const thisYear=new Date().getFullYear();if(calendarYear>thisYear)calendarYear=thisYear;
+    $('#calendar-year-label').textContent=calendarYear+'年';$('#calendar-next').disabled=calendarYear>=thisYear;
+    const groups=groupByCreature(calendarRecords());
+    if(!groups.length){root.innerHTML=`<div class="empty-state">${calendarScope==='own'?'名前の入った自分の記録がまだありません。':'共有された記録がまだありません。'}</div>`;return;}
+    const rows=groups.map(g=>({g,current:firstRecordIn(g,calendarYear),previous:firstRecordIn(g,calendarYear-1),isNew:!g.records.some(o=>recordYear(o.date)<calendarYear)}));
+    const seen=rows.filter(r=>r.current).sort((a,b)=>monthDayValue(a.current.date)-monthDayValue(b.current.date)||a.g.label.localeCompare(b.g.label,'ja'));
+    const notYet=rows.filter(r=>!r.current&&r.previous).sort((a,b)=>monthDayValue(a.previous.date)-monthDayValue(b.previous.date));
+    const head=`<div class="cal-row cal-head" aria-hidden="true"><span>生きもの</span><span class="cal-date">${calendarYear}年</span><span class="cal-date cal-prev">${calendarYear-1}年</span><span class="cal-compare">去年と比べて</span></div>`;
+    const first=`<article class="profile-card calendar-card"><h2>初見日</h2><p class="account-note">その年に初めて記録した日です。押すとその記録を開きます。</p>${seen.length?head+seen.map(r=>firstSightingRow(r.g,r.current,r.previous,r.isNew)).join(''):`<p class="account-note">${calendarYear}年の記録はまだありません。</p>`}${notYet.length?`<h3 class="cal-subhead">去年は見られて、${calendarYear}年はまだ</h3>${notYet.map(r=>firstSightingRow(r.g,null,r.previous,false)).join('')}`:''}</article>`;
+    // 出現暦：月ごとの記録の数。すべての年をまとめるか、選んだ年だけにするかを選べる
+    const gridRows=groups.map(g=>{const counts=Array(12).fill(0);g.records.forEach(o=>{if(calendarGridYears==='all'||recordYear(o.date)===calendarYear)counts[new Date(o.date).getMonth()]++;});return{g,counts};}).filter(r=>r.counts.some(Boolean))
+      .sort((a,b)=>a.counts.findIndex(Boolean)-b.counts.findIndex(Boolean)||b.counts.reduce((x,y)=>x+y)-a.counts.reduce((x,y)=>x+y)||a.g.label.localeCompare(b.g.label,'ja'));
+    const nowMonth=calendarYear===thisYear||calendarGridYears==='all'?new Date().getMonth():-1;
+    const level=n=>n===0?0:n===1?1:n<=3?2:3;
+    const grid=`<article class="profile-card calendar-card"><div class="settings-title"><h2>出現暦</h2><div class="segmented small" role="group" aria-label="出現暦に使う年"><button type="button" data-grid-years="all" class="${calendarGridYears==='all'?'active':''}" aria-pressed="${calendarGridYears==='all'}">すべての年</button><button type="button" data-grid-years="year" class="${calendarGridYears==='year'?'active':''}" aria-pressed="${calendarGridYears==='year'}">${calendarYear}年</button></div></div><p class="account-note">記録のあった月に色を付けています。色が濃いほど記録が多い月です。</p>
+      ${gridRows.length?`<div class="phenology" role="table" aria-label="出現暦"><div class="ph-row ph-head" role="row"><span role="columnheader">生きもの</span>${MONTH_LABELS.map((m,i)=>`<span role="columnheader" class="${i===nowMonth?'now':''}">${m}</span>`).join('')}</div>${gridRows.map(({g,counts})=>`<div class="ph-row" role="row"><span role="rowheader" title="${esc(g.label)}">${esc(g.label)}</span>${counts.map((n,i)=>`<span role="cell" class="ph-cell lv${level(n)}${i===nowMonth?' now':''}" title="${i+1}月：${n}件" aria-label="${i+1}月 ${n}件"></span>`).join('')}</div>`).join('')}</div>`:`<p class="account-note">${calendarYear}年の記録はまだありません。</p>`}</article>`;
+    root.innerHTML=first+grid;
+    root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>showObservation(b.dataset.open));
+    root.querySelectorAll('[data-grid-years]').forEach(b=>b.onclick=()=>{calendarGridYears=b.dataset.gridYears;renderCalendar();});
   }
   // ---- 地図の下の一覧（スマホは下から引き出すシート、768px以上は左の一覧） ----
   // 何も選んでいないときは新しい順、ピンを選んだらその記録から近い順に並べる。詳細はこれまでどおりダイアログで開く
