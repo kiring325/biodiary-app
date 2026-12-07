@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.ButtonDefaults
@@ -563,35 +564,36 @@ private fun NatureAlbumApp() {
         if (serverSession != null) {
         NavigationBar(containerColor = NavigationOlive, contentColor = Color.White) {
             val navigationItemColors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Color.White,
-                selectedTextColor = Color.White,
-                unselectedIconColor = MutedWhite,
-                unselectedTextColor = MutedWhite,
+                // ブラウザ版と同じく、選んでいる項目は黄色、ほかは薄い白
+                selectedIconColor = CardText,
+                selectedTextColor = CardText,
+                unselectedIconColor = Color(0xFFDBE2D5),
+                unselectedTextColor = Color(0xFFDBE2D5),
                 indicatorColor = Color.White.copy(alpha = .14f),
             )
             NavigationBarItem(
                 selected = selectedTab == MainTab.MAP,
                 onClick = { selectedTab = MainTab.MAP },
                 colors = navigationItemColors,
-                icon = { Text("🗺️") }, label = { Text("地図") },
+                icon = { Icon(NavIcons.Map, contentDescription = null) }, label = { Text("地図") },
             )
             NavigationBarItem(
                 selected = selectedTab == MainTab.ENCYCLOPEDIA,
                 onClick = { selectedTab = MainTab.ENCYCLOPEDIA },
                 colors = navigationItemColors,
-                icon = { Text("📚") }, label = { Text("図鑑") },
+                icon = { Icon(NavIcons.Book, contentDescription = null) }, label = { Text("図鑑") },
             )
             NavigationBarItem(
                 selected = selectedTab == MainTab.COMMUNITY,
                 onClick = { selectedTab = MainTab.COMMUNITY },
                 colors = navigationItemColors,
-                icon = { Text("👥") }, label = { Text("コミュニティ") },
+                icon = { Icon(NavIcons.Community, contentDescription = null) }, label = { Text("コミュニティ") },
             )
             NavigationBarItem(
                 selected = selectedTab == MainTab.PERSONAL,
                 onClick = { selectedTab = MainTab.PERSONAL },
                 colors = navigationItemColors,
-                icon = { Text("👤") }, label = { Text("アカウント") },
+                icon = { Icon(NavIcons.Account, contentDescription = null) }, label = { Text("アカウント") },
             )
         }
         }
