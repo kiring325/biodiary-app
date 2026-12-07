@@ -526,8 +526,22 @@ private fun NatureAlbumApp() {
             val avatarById = memberById.mapValues { (_, member) ->
                 member.avatarPath.takeIf(String::isNotBlank)?.let(::photoDataUrl)
             }
-            visibleObservations.map { observation ->
+            fun initialOf(accountId: String) =
+                memberById[accountId]?.let { it.displayName.ifBlank { it.loginName }.firstOrNull()?.uppercase() } ?: "?"
+            val ownAccountId = serverSession?.accountId.orEmpty()
+            // 100m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいもの。右上に「+n」、左上に投稿した人のアイコン
+            clusterByDistance(
+                visibleObservations,
+                latitude = { it.mapPoint().latitude },
+                longitude = { it.mapPoint().longitude },
+                priority = compareByDescending<Observation> { it.likeCount }
+                    .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
+                    .thenBy { it.id },
+            ).map { cluster ->
+                val observation = cluster.top
                 val point = observation.mapPoint()
+                val owners = cluster.members.map { it.ownerAccountId.takeIf { id -> it.isShared && id.isNotBlank() } ?: ownAccountId }
+                    .filter(String::isNotBlank).distinct()
                 MapPin(
                     id = observation.id,
                     latitude = point.latitude,
@@ -535,8 +549,9 @@ private fun NatureAlbumApp() {
                     frameColor = observation.category.color.toMapHex(),
                     photoDataUrl = photoDataUrl(observation.photoPath),
                     ownerAvatarDataUrl = avatarById[observation.ownerAccountId].takeIf { observation.isShared },
-                    ownerInitial = if (observation.isShared && observation.ownerAccountId.isNotBlank())
-                        memberById[observation.ownerAccountId]?.let { it.displayName.ifBlank { it.loginName }.firstOrNull()?.uppercase() } ?: "?" else null,
+                    ownerInitial = if (observation.isShared && observation.ownerAccountId.isNotBlank()) initialOf(observation.ownerAccountId) else null,
+                    memberIds = cluster.members.map { it.id },
+                    owners = if (owners.size < 2) emptyList() else owners.map { PinOwner(avatarById[it], initialOf(it)) },
                 )
             }
         }
@@ -2810,6 +2825,15 @@ private fun OsmMap(
                         put("photo", pin.photoDataUrl ?: org.json.JSONObject.NULL)
                         put("ownerAvatar", pin.ownerAvatarDataUrl ?: org.json.JSONObject.NULL)
                         put("ownerInitial", pin.ownerInitial ?: org.json.JSONObject.NULL)
+                        put("members", org.json.JSONArray(pin.memberIds))
+                        put("owners", org.json.JSONArray().apply {
+                            pin.owners.forEach { owner ->
+                                put(org.json.JSONObject().apply {
+                                    put("avatar", owner.avatarDataUrl ?: org.json.JSONObject.NULL)
+                                    put("initial", owner.initial)
+                                })
+                            }
+                        })
                     })
                 }
             }.toString()
@@ -2905,7 +2929,10 @@ private fun fetchCurrentGeoPoint(context: Context, onResult: (GeoPoint?, String?
 private data class MapPin(
     val id: String, val latitude: Double, val longitude: Double, val frameColor: String,
     val photoDataUrl: String?, val ownerAvatarDataUrl: String? = null, val ownerInitial: String? = null,
+    // まとめたピンに入っている記録（先頭が写真に出る記録）と、投稿した人（2人以上のときだけ）
+    val memberIds: List<String> = listOf(id), val owners: List<PinOwner> = emptyList(),
 )
+private data class PinOwner(val avatarDataUrl: String?, val initial: String)
 private data class PhotoMetadata(val dateMillis: Long, val location: GeoPoint?)
 
 private fun readPhotoMetadata(context: android.content.Context, uri: Uri): PhotoMetadata {

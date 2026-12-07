@@ -12,10 +12,15 @@
     #map-status[hidden] { display: none; }
     .leaflet-container { font-family: sans-serif; }
     .leaflet-control-attribution { font-size: 10px !important; }
-    .photo-pin { width: 54px; height: 54px; border: 3px solid var(--genre-color); border-radius: 14px 14px 14px 4px; background: white; padding: 3px; box-sizing: border-box; position: relative; overflow: hidden; box-shadow: 0 2px 7px #0005; }
+    .photo-pin { width: 54px; height: 54px; border: 3px solid var(--genre-color); border-radius: 14px 14px 14px 4px; background: white; padding: 3px; box-sizing: border-box; position: relative; overflow: visible; box-shadow: 0 2px 7px #0005; }
     .photo-pin > img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: cover; border-radius: 9px; }
-    .owner-avatar { position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; border: 2px solid white; background: #457845; color: white; display: grid; place-items: center; font: bold 10px sans-serif; overflow: hidden; }
+    .owner-avatar { position: absolute; top: -9px; left: -9px; width: 21px; height: 21px; border-radius: 50%; border: 2px solid white; background: #457845; color: white; display: grid; place-items: center; font: bold 10px sans-serif; overflow: hidden; }
     .owner-avatar img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .owner-avatars { position: absolute; top: -9px; left: -9px; display: flex; z-index: 2; }
+    .owner-avatars .owner-avatar.stacked { position: relative; top: auto; left: auto; width: 18px; height: 18px; font-size: 9px; border-width: 1.5px; margin-left: -6px; box-sizing: border-box; }
+    .owner-avatars .owner-avatar.stacked:first-child { margin-left: 0; }
+    .owner-avatars .owner-avatar.more { background: #29301a; font-size: 8px; }
+    .pin-count { position: absolute; top: -9px; right: -11px; z-index: 3; min-width: 20px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #d9d917; color: #20250e; font: 800 11px/18px sans-serif; text-align: center; box-shadow: 0 1px 4px #0008; }
     .photo-pin.empty { display:flex; align-items:center; justify-content:center; color:#426b50; font-size:23px; }
     .leaflet-marker-icon.is-selected .photo-pin { transform: scale(1.18); transform-origin: 0 100%; box-shadow: 0 0 0 3px #d9d917, 0 4px 12px #000a; }
     /* 地図の上に重なる部品（検索欄・一覧）の分だけ、拡大ボタンや帰属表示をずらす */
@@ -106,9 +111,11 @@
       let selectedPin = '';
       window.moriSelectPin = id => {
         selectedPin = id || '';
-        markers.forEach((marker, key) => {
-          marker.getElement()?.classList.toggle('is-selected', key === selectedPin);
-          marker.setZIndexOffset(key === selectedPin ? 1000 : 0);
+        // まとめたピンは、入っている記録のどれを選んでも強調する
+        const chosen = markers.get(selectedPin);
+        new Set(markers.values()).forEach(marker => {
+          marker.getElement()?.classList.toggle('is-selected', marker === chosen);
+          marker.setZIndexOffset(marker === chosen ? 1000 : 0);
         });
       };
       window.moriSetPins = records => {
@@ -119,18 +126,25 @@
             ? `<img src="${pin.photo}" alt="">`
             : '<span aria-hidden="true">●</span>';
           const initial = String(pin.ownerInitial || '').replace(/[^\p{L}\p{N}]/gu, '').slice(0, 1);
-          const badge = pin.ownerAvatar || pin.ownerInitial
-            ? `<span class="owner-avatar">${pin.ownerAvatar ? `<img src="${pin.ownerAvatar}" alt="">` : initial}</span>` : '';
+          const owners = pin.owners || [];
+          const letter = value => String(value || '').replace(/[^\p{L}\p{N}]/gu, '').slice(0, 1) || '?';
+          // 投稿した人が2人以上なら、左上にその人数分のアイコンを並べる（3人まで）
+          const badge = owners.length > 1
+            ? `<span class="owner-avatars">${owners.slice(0, 3).map(owner => `<span class="owner-avatar stacked">${owner.avatar ? `<img src="${owner.avatar}" alt="">` : letter(owner.initial)}</span>`).join('')}${owners.length > 3 ? `<span class="owner-avatar stacked more">+${owners.length - 3}</span>` : ''}</span>`
+            : pin.ownerAvatar || pin.ownerInitial
+              ? `<span class="owner-avatar">${pin.ownerAvatar ? `<img src="${pin.ownerAvatar}" alt="">` : initial}</span>` : '';
+          const members = pin.members || [pin.id];
+          const count = members.length > 1 ? `<span class="pin-count">+${members.length - 1}</span>` : '';
           const icon = L.divIcon({
             className: '',
-            html: `<div class="photo-pin${pin.photo ? '' : ' empty'}" style="--genre-color:${pin.color}">${contents}${badge}</div>`,
+            html: `<div class="photo-pin${pin.photo ? '' : ' empty'}" style="--genre-color:${pin.color}">${contents}${badge}${count}</div>`,
             iconSize: [54, 54],
             iconAnchor: [0, 54]
           });
           const marker = L.marker([pin.lat, pin.lng], { icon }).addTo(pins);
-          markers.set(pin.id, marker);
+          members.forEach(id => markers.set(id, marker));
           marker.on('click', event => {
-              if (event.originalEvent?.target?.closest?.('.owner-avatar')) Biodiary.onPinOwnerTap(pin.id);
+              if (owners.length < 2 && event.originalEvent?.target?.closest?.('.owner-avatar')) Biodiary.onPinOwnerTap(pin.id);
               else Biodiary.onPinTap(pin.id);
             });
         });

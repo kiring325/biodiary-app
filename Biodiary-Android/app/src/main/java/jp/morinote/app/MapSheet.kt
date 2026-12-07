@@ -115,3 +115,40 @@ internal fun ActiveFilterChip(label: String, tint: Color, onRemove: () -> Unit) 
         }
     }
 }
+
+// ---- 地図のピンのまとめ ----
+// 100m 以内の記録は1つのピンにまとめる。priority で先に来るもの（いいねの多いもの、同じなら新しいもの）が写真に出る
+internal const val CLUSTER_METERS = 100.0
+
+internal class PinCluster<T>(val top: T, val members: List<T>)
+
+internal fun <T> clusterByDistance(
+    items: List<T>,
+    latitude: (T) -> Double,
+    longitude: (T) -> Double,
+    priority: Comparator<T>,
+    meters: Double = CLUSTER_METERS,
+): List<PinCluster<T>> {
+    val sorted = items.sortedWith(priority)
+    val used = BooleanArray(sorted.size)
+    val latSpan = meters / 111_320.0
+    val clusters = mutableListOf<PinCluster<T>>()
+    sorted.forEachIndexed { index, top ->
+        if (used[index]) return@forEachIndexed
+        used[index] = true
+        val lat = latitude(top)
+        val lng = longitude(top)
+        val members = mutableListOf(top)
+        for (other in index + 1 until sorted.size) {
+            if (used[other]) continue
+            val otherLat = latitude(sorted[other])
+            if (kotlin.math.abs(otherLat - lat) > latSpan) continue
+            if (distanceKm(lat, lng, otherLat, longitude(sorted[other])) * 1000 <= meters) {
+                used[other] = true
+                members += sorted[other]
+            }
+        }
+        clusters += PinCluster(top, members)
+    }
+    return clusters
+}
