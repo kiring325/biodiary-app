@@ -1,0 +1,480 @@
+package jp.morinote.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
+
+private val SurveyGold = Color(0xFFD9D917)
+private val SurveyCard = Color(0xFF181A14)
+private val SurveyMuted = Color(0xFFE0E8D9)
+
+// 地図で位置を選ぶ部品。地図は MainActivity の OsmMap を使うので、呼ぶ側から渡してもらう
+// center は地図を始める場所（開いたときだけ使う）、selected は選んだ位置（ピンを出す）
+internal typealias SurveyLocationPicker = @Composable (center: Pair<Double, Double>?, selected: Pair<Double, Double>?, onPick: (Double, Double) -> Unit) -> Unit
+
+internal fun Observation.ownedBy(accountId: String) = accountId.isNotBlank() && ownerAccountId.ifBlank { localAccountId } == accountId
+
+private fun surveyDate(millis: Long) = SimpleDateFormat("yyyy年M月d日", Locale.JAPAN).format(Date(millis))
+private fun surveyDateTime(millis: Long) = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.JAPAN).format(Date(millis))
+
+// 調査（定点調査）：地点の一覧と、地点ごとの年×月の写真の表
+@Composable
+internal fun SurveyScreen(
+    state: SurveyState,
+    observations: List<Observation>,
+    ownAccountId: String,
+    onOpen: (String) -> Unit,
+    onShowOnMap: (Double, Double) -> Unit,
+    locationPicker: SurveyLocationPicker,
+) {
+    LaunchedEffect(state) { if (!state.loaded) state.refresh() }
+    var openId by rememberSaveable(state) { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<SurveySpot?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<SurveySpot?>(null) }
+    var monthRecords by remember { mutableStateOf<Pair<String, List<Observation>>?>(null) }
+    val open = state.spots.firstOrNull { it.id == openId }
+    BackHandler(open != null) { openId = null }
+    val byId = remember(observations) { observations.associateBy { it.id } }
+    fun recordsOf(spot: SurveySpot) = spot.observationIds.mapNotNull { byId[it] }.sortedBy { it.dateMillis }
+
+    if (open == null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("SURVEY", style = MaterialTheme.typography.labelSmall, color = SurveyMuted)
+                    Text("調査", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                Button(colors = readableButtonColors(), onClick = { creating = true }) { Text("＋ 地点を作る") }
+            }
+            Text(
+                "同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。",
+                style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(vertical = 10.dp),
+            )
+            if (state.error.isNotBlank()) {
+                Text("${state.error}（端末に残っている地点を出しています）", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFC9A6),
+                    modifier = Modifier.padding(bottom = 8.dp))
+            }
+            if (state.spots.isEmpty()) {
+                Text(if (state.loading) "地点を読み込んでいます…" else "まだ地点がありません。「＋ 地点を作る」から始めましょう。",
+                    color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))
+            }
+            state.spots.forEach { spot ->
+                val records = recordsOf(spot)
+                val last = records.lastOrNull()
+                Surface(color = SurveyCard, shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .15f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp).clip(RoundedCornerShape(15.dp)).clickable { openId = spot.id }) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(64.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFF29301A)), contentAlignment = Alignment.Center) {
+                            if (last != null) AsyncImage(model = File(last.photoPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            else Text("◎", color = SurveyGold, fontSize = 24.sp)
+                        }
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(spot.name, color = SurveyGold, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("${records.size}件の記録" + (last?.let { " · 最新 ${surveyDate(it.dateMillis)}" } ?: ""), fontSize = 11.sp, color = SurveyMuted)
+                            if (spot.memo.isNotBlank()) Text(spot.memo, fontSize = 11.sp, color = SurveyMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("›", color = SurveyMuted, fontSize = 24.sp)
+                    }
+                }
+            }
+        }
+    } else {
+        val index = state.spots.indexOf(open)
+        val prev = state.spots.getOrNull(index - 1)
+        val next = state.spots.getOrNull(index + 1)
+        val records = recordsOf(open)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { openId = null }) { Text("‹ 地点の一覧") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { prev?.let { openId = it.id } }, enabled = prev != null, modifier = Modifier.semantics { contentDescription = "前の地点" }) {
+                    Text("‹", fontSize = 22.sp, color = if (prev != null) Color.White else Color.White.copy(alpha = .3f))
+                }
+                Text("${index + 1} / ${state.spots.size}", color = Color.White, fontSize = 12.sp)
+                TextButton(onClick = { next?.let { openId = it.id } }, enabled = next != null, modifier = Modifier.semantics { contentDescription = "次の地点" }) {
+                    Text("›", fontSize = 22.sp, color = if (next != null) Color.White else Color.White.copy(alpha = .3f))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("SURVEY SPOT", style = MaterialTheme.typography.labelSmall, color = SurveyMuted)
+                    Text(open.name, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { editing = open }) { Text("編集") }
+            }
+            if (open.memo.isNotBlank()) Text(open.memo, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(top = 6.dp))
+            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(colors = readableButtonColors(), onClick = { picking = open }) { Text("＋ 記録を入れる") }
+                if (open.latitude != null && open.longitude != null) {
+                    OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { onShowOnMap(open.latitude, open.longitude) }) { Text("地図で見る") }
+                }
+            }
+            Text("${records.size}件の記録。行が年、列が月です。写真を押すと、その月の記録を開きます。", style = MaterialTheme.typography.bodySmall, color = Color.White)
+            Spacer(Modifier.height(8.dp))
+            SpotGrid(open, records, onCell = { label, items -> if (items.size == 1) onOpen(items.first().id) else monthRecords = label to items })
+        }
+    }
+
+    if (creating) SurveySpotEditor(state, null, null, observations.filter { it.ownedBy(ownAccountId) }, locationPicker,
+        onDone = { spot -> creating = false; if (spot != null) openId = spot.id }, onDismiss = { creating = false })
+    editing?.let { spot ->
+        SurveySpotEditor(state, spot, null, observations.filter { it.ownedBy(ownAccountId) }, locationPicker,
+            onDone = { saved -> editing = null; if (saved == null) openId = null }, onDismiss = { editing = null })
+    }
+    picking?.let { spot ->
+        SurveyPickerDialog(state, spot, observations.filter { it.ownedBy(ownAccountId) && it.id !in spot.observationIds }) { picking = null }
+    }
+    monthRecords?.let { (label, items) ->
+        AlertDialog(
+            onDismissRequest = { monthRecords = null },
+            title = { Text(label) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    items.forEach { record ->
+                        RecordRow(record, subtitle = surveyDateTime(record.dateMillis)) { monthRecords = null; onOpen(record.id) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = { monthRecords = null }) { Text("閉じる") } },
+        )
+    }
+}
+
+// 行が年・列が月の表。年の欄は左に止めて、月だけ横に送る。最初は今の月が見えるところまで送っておく
+@Composable
+private fun SpotGrid(spot: SurveySpot, records: List<Observation>, onCell: (String, List<Observation>) -> Unit) {
+    val today = LocalDate.now()
+    val years = (records.map { localDate(it.dateMillis).year } + today.year).distinct().sortedDescending()
+    val cells = records.groupBy { localDate(it.dateMillis).let { date -> date.year to date.monthValue - 1 } }
+    val cellSize = 44.dp
+    val gap = 4.dp
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    Surface(color = SurveyCard, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .11f))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            val viewport = with(density) { (maxWidth - 52.dp).toPx() }
+            LaunchedEffect(spot.id, scroll.maxValue) {
+                val end = with(density) { ((cellSize + gap) * (today.monthValue)).toPx() }
+                scroll.scrollTo((end - viewport + with(density) { 8.dp.toPx() }).toInt().coerceIn(0, scroll.maxValue))
+            }
+            Row {
+                Column(Modifier.width(52.dp)) {
+                    Spacer(Modifier.height(18.dp + gap))
+                    years.forEach { year ->
+                        Box(Modifier.height(cellSize + gap).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("$year", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Column(Modifier.horizontalScroll(scroll).padding(end = 8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap), modifier = Modifier.height(18.dp + gap)) {
+                        (0 until 12).forEach { month ->
+                            val now = month == today.monthValue - 1
+                            Text("${month + 1}月", fontSize = 10.sp, color = if (now) SurveyGold else Color(0xFFDFE6D6), textAlign = TextAlign.Center,
+                                fontWeight = if (now) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.width(cellSize))
+                        }
+                    }
+                    years.forEach { year ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap), modifier = Modifier.padding(bottom = gap)) {
+                            (0 until 12).forEach { month ->
+                                val items = cells[year to month].orEmpty()
+                                val now = year == today.year && month == today.monthValue - 1
+                                val future = year > today.year || (year == today.year && month > today.monthValue - 1)
+                                val shape = RoundedCornerShape(8.dp)
+                                Box(
+                                    Modifier.size(cellSize).clip(shape)
+                                        .background(if (future && items.isEmpty()) Color.Transparent else Color.White.copy(alpha = .05f))
+                                        .then(if (now) Modifier.border(2.dp, SurveyGold, shape) else if (future && items.isEmpty()) Modifier.border(1.dp, Color.White.copy(alpha = .1f), shape) else Modifier)
+                                        .then(if (items.isNotEmpty()) Modifier.clickable { onCell("${spot.name}・${year}年${month + 1}月", items) } else Modifier)
+                                        .semantics { contentDescription = "${year}年${month + 1}月 ${items.size}件" },
+                                ) {
+                                    items.lastOrNull()?.let { latest ->
+                                        AsyncImage(model = File(latest.photoPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                    if (items.size > 1) {
+                                        Text("${items.size}", color = Color(0xFF20250E), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                                            modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp).background(SurveyGold, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordRow(record: Observation, subtitle: String, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .04f))
+            .clickable(onClick = onClick).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        AsyncImage(model = File(record.photoPath), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF29301A)))
+        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+            Text(record.displayName, color = SurveyGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = SurveyMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+// 記録を入れる：地点に位置があれば近い順、なければ新しい順。自分の記録だけ
+@Composable
+private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, candidates: List<Observation>, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(setOf<String>()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val sorted = remember(candidates, spot) {
+        val lat = spot.latitude
+        val lng = spot.longitude
+        candidates.map { record ->
+            val point = record.mapPoint()
+            record to if (lat != null && lng != null) distanceKm(lat, lng, point.latitude, point.longitude) else null
+        }.sortedWith(if (lat != null) compareBy<Pair<Observation, Double?>> { it.second }.thenByDescending { it.first.dateMillis }
+            else compareByDescending<Pair<Observation, Double?>> { it.first.dateMillis })
+    }
+    val filtered = normalizeCreatureName(query).let { q ->
+        if (q.isEmpty()) sorted else sorted.filter { normalizeCreatureName(it.first.displayName + it.first.species).contains(q) }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("記録を入れる") },
+        text = {
+            Column {
+                Text(if (spot.latitude != null) "地点から近い順に並べています。" else "新しい順に並べています。", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(query, { query = it }, label = { Text("名前で絞り込む") }, singleLine = true,
+                    colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                if (message.isNotBlank()) Text(message, color = Color(0xFFFFC9A6), style = MaterialTheme.typography.bodySmall)
+                if (filtered.isEmpty()) Text("入れられる記録がありません。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(filtered, key = { it.first.id }) { (record, km) ->
+                        val on = record.id in chosen
+                        RecordRow(record, surveyDateTime(record.dateMillis) + (km?.let { " · ${distanceLabel(it)}" } ?: ""),
+                            leading = { Checkbox(checked = on, onCheckedChange = null, colors = readableCheckboxColors()) }) {
+                            chosen = if (on) chosen - record.id else chosen + record.id
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(colors = readableButtonColors(), enabled = chosen.isNotEmpty() && !busy, onClick = {
+                busy = true
+                scope.launch {
+                    var current = spot
+                    try {
+                        chosen.forEach { id -> current = state.setRecord(current, id, add = true) }
+                        onDismiss()
+                    } catch (failure: Exception) {
+                        message = failure.message ?: "記録を入れられませんでした"
+                    } finally { busy = false }
+                }
+            }) { Text(if (busy) "入れています…" else if (chosen.isEmpty()) "選んだ記録を入れる" else "${chosen.size}件を入れる") }
+        },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = onDismiss) { Text("やめる") } },
+    )
+}
+
+// 地点を作る・直す。位置は地図を押して決める（なくてもよい）。withRecord があれば、作ったあとにその記録を入れる
+@Composable
+internal fun SurveySpotEditor(
+    state: SurveyState,
+    spot: SurveySpot?,
+    withRecord: Observation?,
+    ownRecords: List<Observation>,
+    locationPicker: SurveyLocationPicker,
+    onDone: (SurveySpot?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(spot?.name.orEmpty()) }
+    var memo by remember { mutableStateOf(spot?.memo.orEmpty()) }
+    var point by remember {
+        mutableStateOf(
+            if (spot?.latitude != null && spot.longitude != null) spot.latitude to spot.longitude
+            else withRecord?.mapPoint()?.let { it.latitude to it.longitude },
+        )
+    }
+    // 位置がまだなければ、いちばん新しい自分の記録のあたりから地図を始める。押すたびに地図が動かないよう、最初の値のままにする
+    val mapCenter = remember { point ?: ownRecords.maxByOrNull { it.dateMillis }?.mapPoint()?.let { it.latitude to it.longitude } }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (spot != null) "地点を編集" else "地点を作る") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { if (it.length <= 40) name = it }, label = { Text("地点の名前") }, placeholder = { Text("例：裏山の池") },
+                    singleLine = true, colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(memo, { if (it.length <= 500) memo = it }, label = { Text("メモ（調べ方・回る順番など）") }, minLines = 2,
+                    colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                Text("位置（地図を押して決めます。なくてもかまいません）", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp))) {
+                    locationPicker(mapCenter, point) { lat, lng -> point = lat to lng }
+                }
+                Text(point?.let { "位置：%.5f, %.5f".format(Locale.US, it.first, it.second) } ?: "位置：なし",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                if (point != null) TextButton(colors = readableTextButtonColors(), onClick = { point = null }) { Text("位置をなしにする") }
+                if (spot != null) {
+                    TextButton(onClick = { confirmDelete = true }, enabled = !busy) { Text("この地点を削除", color = Color(0xFFFF9B9B)) }
+                }
+                if (message.isNotBlank()) Text(message, color = Color(0xFFFFC9A6), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(colors = readableButtonColors(), enabled = name.isNotBlank() && !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val saved = if (spot != null) state.update(spot, name.trim(), memo.trim(), point?.first, point?.second)
+                        else state.create(name.trim(), memo.trim(), point?.first, point?.second)
+                        val result = if (withRecord != null) state.setRecord(saved, withRecord.id, add = true) else saved
+                        onDone(result)
+                    } catch (failure: Exception) {
+                        message = failure.message ?: "保存できませんでした"
+                    } finally { busy = false }
+                }
+            }) { Text(if (busy) "保存しています…" else if (spot != null) "保存" else if (withRecord != null) "作って記録を入れる" else "作る") }
+        },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = onDismiss) { Text("やめる") } },
+    )
+    if (confirmDelete && spot != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("地点を削除しますか？") },
+            text = { Text("「${spot.name}」を削除します。入れた記録そのものは消えません。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    busy = true
+                    scope.launch {
+                        try { state.delete(spot); onDone(null) } catch (failure: Exception) { message = failure.message ?: "削除できませんでした" } finally { busy = false }
+                    }
+                }) { Text("削除", color = Color(0xFFFF9B9B)) }
+            },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { confirmDelete = false }) { Text("やめる") } },
+        )
+    }
+}
+
+// 記録の詳細から：どの地点に入れるかを選ぶ（押すたびに入れる・外す）
+@Composable
+internal fun SurveyChooseDialog(state: SurveyState, observation: Observation, ownRecords: List<Observation>, locationPicker: SurveyLocationPicker, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(state) { if (!state.loaded) state.refresh() }
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+    val point = observation.mapPoint()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("調査の地点に入れる") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Text("${observation.displayName}（${surveyDate(observation.dateMillis)}）を入れる地点を選んでください。もう一度押すと外します。", style = MaterialTheme.typography.bodySmall)
+                if (message.isNotBlank()) Text(message, color = Color(0xFFFFC9A6), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                if (state.spots.isEmpty()) Text(if (state.loading) "地点を読み込んでいます…" else "まだ地点がありません。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+                state.spots.forEach { spot ->
+                    val on = observation.id in spot.observationIds
+                    val km = if (spot.latitude != null && spot.longitude != null) distanceKm(point.latitude, point.longitude, spot.latitude, spot.longitude) else null
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (on) Color(0xFF323A16) else Color.White.copy(alpha = .04f))
+                            .border(1.dp, if (on) SurveyGold else Color.White.copy(alpha = .12f), RoundedCornerShape(12.dp))
+                            .clickable(enabled = busyId == null) {
+                                busyId = spot.id
+                                scope.launch {
+                                    try { state.setRecord(spot, observation.id, add = !on); message = "" }
+                                    catch (failure: Exception) { message = failure.message ?: "変更できませんでした" }
+                                    finally { busyId = null }
+                                }
+                            }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(if (on) SurveyGold else Color.Transparent)
+                            .border(2.dp, if (on) SurveyGold else Color.White.copy(alpha = .4f), CircleShape), contentAlignment = Alignment.Center) {
+                            if (on) Text("✓", color = Color(0xFF20250E), fontWeight = FontWeight.ExtraBold)
+                        }
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(spot.name, color = SurveyGold, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("${spot.observationIds.size}件" + (km?.let { " · ここから${distanceLabel(it)}" } ?: "") + if (busyId == spot.id) " · 変更しています…" else "",
+                                color = SurveyMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { creating = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Text("＋ 新しい地点を作って入れる")
+                }
+            }
+        },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる") } },
+    )
+    if (creating) SurveySpotEditor(state, null, observation, ownRecords, locationPicker, onDone = { creating = false }, onDismiss = { creating = false })
+}

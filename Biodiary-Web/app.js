@@ -29,6 +29,13 @@
   // 以前の版で保存された、写真サーバー（Tailscale）への直接の接続先は使わない
   const isLegacyPiUrl=url=>/\.ts\.net(?:[/:]|$)/i.test(String(url||''));
   let db, observations=[], groups=DEFAULT_GROUPS.map(g=>structuredClone(g)), profile=null, communityMembers=[];
+  // 他のメンバーのタググループ（共有記録のタグ表示用）。自分のタググループ一覧には混ぜない
+  let sharedGroups=[], deletedGroupIds=[];
+  // 同期で届いたタググループの振り分け。自分のものは手元にないときだけ復元（削除したものは戻さない）、他人のものは表示用に別保存
+  function mergeRemoteGroups(remote){const owner=remote.owner?.accountId||'',me=communitySession?.accountId||'';for(const group of remote.tagGroups||[]){if(!group?.id)continue;const {sharedOwner,...plain}=group;if(owner&&owner===me){if(!groups.some(g=>g.id===group.id)&&!deletedGroupIds.includes(group.id))groups.push(plain);}else if(owner){sharedGroups=sharedGroups.filter(g=>!(g.id===group.id&&g.sharedOwner===owner));sharedGroups.push({...plain,sharedOwner:owner});}}}
+  // 以前の版で自分の一覧に入ってしまった他人のタググループを表示用へ移す
+  function separateSharedGroups(){const me=communitySession?.accountId;if(!me)return;groups=groups.filter(g=>{if(!g.sharedOwner)return true;if(g.sharedOwner===me){delete g.sharedOwner;return true;}if(!sharedGroups.some(x=>x.id===g.id&&x.sharedOwner===g.sharedOwner))sharedGroups.push(g);return false;});}
+  function groupForTag(o,groupId){const owner=o.owner?.accountId;if(owner&&owner!==communitySession?.accountId){const shared=sharedGroups.find(x=>x.id===groupId&&x.sharedOwner===owner);if(shared)return shared;}return groups.find(x=>x.id===groupId);}
   let communitySession=(()=>{try{const saved=JSON.parse(sessionStorage.getItem('biodiary-session')||'null');return isLegacyPiUrl(saved?.baseUrl)?null:saved;}catch{return null}})();
   let activeSeasons=new Set(), activeTags={}, activeBuiltinTags={}, activeShareOwners=new Set(), activeMap='japan', mapTabs=[{id:'japan',name:'日本地図'}], currentView='map-view', mainMap, pinLayer, currentObservation=null, toastTimer, pendingPlace=null, editDraft=null;
   const timeBandFor = value => {const h=new Date(value).getHours();const bands=SHARED.timeBands;return (bands.find(t=>t.from!==null&&h>=t.from&&h<=t.to)||bands[bands.length-1]).label;};
@@ -67,14 +74,14 @@
     document.addEventListener('click',event=>{const button=event.target.closest('[data-profile]');if(!button||button.disabled)return;event.preventDefault();event.stopPropagation();showMemberProfile(button.dataset.profile,button.closest('.modal')?.dataset.observationId||null);},true);
     $('#release-history-button').onclick=showReleaseHistory;
     $('#release-history-button').textContent='ver'+SHARED.version;$('#release-history-button').setAttribute('aria-label',`ver${SHARED.version}の更新履歴を開く`);
-    $('#book-category').insertAdjacentHTML('beforeend',CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join(''));
-    $$('.nav-item').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));
-    $('#bulk-share').onclick=openBulkShare;$('#add-observation').onclick=()=>openEditor();$('#book-add').onclick=()=>openEditor();$('#map-new-tag-group').onclick=()=>editGroup();
-    $('#book-search').oninput=renderBook;$('#book-category').onchange=renderBook;$('#book-sort').onchange=renderBook;
+    $$('.nav-item').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));initNavScroll();initCalendar();window.addEventListener('popstate',surveyPopState);
+    $('#bulk-share').onclick=openBulkShare;$('#add-observation').onclick=openRecordMenu;$('#book-add').onclick=openRecordMenu;$('#map-new-tag-group').onclick=()=>editGroup();
+    $('#book-search').oninput=renderBook;
     document.addEventListener('click',e=>{const toggle=e.target.closest('[data-row-toggle]');if(toggle){e.stopPropagation();toggleFilterRow(toggle.dataset.rowToggle);}},true);
     document.addEventListener('scroll',e=>{if(e.target.classList?.contains('chip-row'))updateChipFade(e.target);},true);
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
+    initMapSheet();
     $('#place-search').onsubmit=searchPlace;
     $('#place-results').onclick=e=>{if(e.target.closest('[data-place-close]'))return closePlaceResults();const index=e.target.closest('[data-place-index]')?.dataset.placeIndex;if(index!=null&&placeCandidates[index])moveToPlace(placeCandidates[index]);};
     $('#sync-banner').onclick=e=>{if(e.target.closest('[data-sync-now]'))syncCommunity();};
@@ -82,7 +89,7 @@
     setInterval(()=>{if(!document.hidden&&['map-view','book-view'].includes(currentView))checkForSharedUpdates({force:true});},UPDATE_CHECK_INTERVAL);
     $('#filter-groups').onclick=e=>{if(e.target.closest('[data-delete-group]'))return handleGroupAction(e);const id=e.target.closest('[data-filter-group-toggle]')?.dataset.filterGroupToggle;if(!id)return;selectedFilterGroups.has(id)?selectedFilterGroups.delete(id):selectedFilterGroups.add(id);saveSelectedFilterGroups();renderMapFilters();renderMapPins();};
     for(const id of ['filter-groups','map-filters'])$(`#${id}`).addEventListener('wheel',e=>{const row=e.target.closest('.chip-row');if(!row||row.scrollWidth<=row.clientWidth||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;row.scrollLeft+=e.deltaY;e.preventDefault();},{passive:false});
-    $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);renderMapFilters();renderMapPins();if(b.dataset.filterKey==='share')renderSharingFilters(),renderBook();};
+    $('#map-filters').onclick=e=>{if(e.target.closest('[data-edit-group]'))return handleGroupAction(e);const b=e.target.closest('[data-filter-key][data-filter-value]');if(!b)return;toggleFilterValue(b.dataset.filterKey,b.dataset.filterValue);afterFilterChange(b.dataset.filterKey);};
     $('#avatar-button').onclick=()=>$('#avatar-file').click();$('#avatar-file').onchange=chooseAvatar;
     $('#resend-avatar').onclick=async()=>{if(!communitySession||!profile?.avatar)return;try{const account=await uploadAvatar(profile.avatar);profile.avatarUrl=account.avatarUrl;profile.avatarUpdatedAt=account.avatarUpdatedAt;await dbSet('profile',profile);if(communitySession.communityMember)await refreshCommunityMembers();renderAvatarState();notify('アイコンを保存しました');}catch(error){notify(error.message||'アイコンを保存できませんでした');}};
     $('#save-profile').onclick=withButtonLoading('#save-profile','保存しています…',saveProfile);$('#new-tag-group').onclick=()=>editGroup();
@@ -112,7 +119,7 @@
       return response;
     }
   }
-  async function serverRequest(path,options={}){const base=communitySession?.baseUrl||serverBase();if(!/^https:\/\//i.test(base))throw new Error('CloudflareのAPI URLを入力してください。');const onPi=path.startsWith('/api/v1/tag-groups')||path.startsWith('/api/v1/observations')||path.startsWith('/api/v1/notifications')||/^\/api\/v1\/community\/members\/BD-[A-F0-9]{8,12}\/observations$/.test(path.split('?')[0]);const headers=new Headers(options.headers||{});headers.set('Accept','application/json');if(!onPi&&communitySession?.token)headers.set('Authorization',`Bearer ${communitySession.token}`);const response=onPi?await piFetch(path,{...options,headers}):await fetch(base+path,{...options,headers});const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||`サーバーとの通信に失敗しました（${response.status}）`);return body;}
+  async function serverRequest(path,options={}){const base=communitySession?.baseUrl||serverBase();if(!/^https:\/\//i.test(base))throw new Error('CloudflareのAPI URLを入力してください。');const onPi=path.startsWith('/api/v1/tag-groups')||path.startsWith('/api/v1/survey-spots')||path.startsWith('/api/v1/observations')||path.startsWith('/api/v1/notifications')||/^\/api\/v1\/community\/members\/BD-[A-F0-9]{8,12}\/observations$/.test(path.split('?')[0]);const headers=new Headers(options.headers||{});headers.set('Accept','application/json');if(!onPi&&communitySession?.token)headers.set('Authorization',`Bearer ${communitySession.token}`);const response=onPi?await piFetch(path,{...options,headers}):await fetch(base+path,{...options,headers});const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||`サーバーとの通信に失敗しました（${response.status}）`);return body;}
   function setServerMessage(message){$('#server-status').textContent=message;}
   async function checkServer(){setServerMessage('接続を確認しています…');try{const r=await serverRequest('/api/v1/status');setServerMessage(`接続できました：${r.service}`);}catch(e){setServerMessage(e.message||'接続できませんでした');}}
   let notificationState={key:'',items:[],announcements:[],announcementUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
@@ -294,12 +301,13 @@
     $('#sync-status').textContent='新しい共有記録を確認しています…';
     try{
       await refreshCommunityMembers().catch(()=>{});
+      separateSharedGroups();
       let page;
       do{
         page=await serverRequest('/api/v1/observations?limit=200&offset='+offset+'&since='+since);
         if(!offset){serverTime=Number(page.serverTime)||0;visibleIds=Array.isArray(page.visibleIds)?new Set(page.visibleIds):null;}
         for(const remote of page.observations||[]){
-          for(const group of remote.tagGroups||[])if(!groups.some(g=>g.id===group.id))groups.push({...group,sharedOwner:remote.owner?.accountId||''});
+          mergeRemoteGroups(remote);
           const prior=observations.find(o=>o.id===remote.id),cached=prior?observationPhotos(prior):[];
           const urls=(remote.photoUrls?.length?remote.photoUrls:[remote.photoUrl]).slice(0,4),revision=Number(remote.updatedAt)||0,photos=[];
           let photoFailed=false;
@@ -327,7 +335,7 @@
       if(visibleIds)for(const item of observations.filter(o=>o.owner?.accountId&&!visibleIds.has(o.id))){await dbDeleteObservation(item.id);observations=observations.filter(o=>o.id!==item.id);}
       if(serverTime&&!failures.length)await dbSet(key,serverTime);
       await dbSet('sync-status-'+accountId,{at:Date.now(),records:changed,photos:photosDownloaded,failures:failures.length});
-      await dbSet('groups',groups);renderCustomFilters();renderSharingFilters();renderMapPins();renderBook();await refreshGuideReactions();await renderSyncStatus();
+      await dbSet('groups',groups);await dbSet('shared-groups',sharedGroups);renderCustomFilters();renderSharingFilters();renderMapPins();renderBook();await refreshGuideReactions();await renderSyncStatus();
       sharedUpdates={count:0,more:false,deleted:0};if(syncAuto&&changed)notify('みんなの共有記録を読み込みました');
       setServerMessage('同期完了：更新'+changed+'件・写真'+photosDownloaded+'枚'+(failures.length?'。未取得の写真は次回再試行します。':''));
       if(failures.length)showModal('同期できなかった写真','<p>ほかの記録は同期しました。通信が復旧したら、もう一度同期してください。</p><ul>'+failures.map(message=>'<li>'+esc(message)+'</li>').join('')+'</ul>');
@@ -386,7 +394,7 @@
   function renderCommunity(){const root=$('#community-members');renderCommunitySession();if(!communitySession){root.innerHTML='<p class="account-note">アカウントにログインしてください。</p>';return;}if(!communitySession.communityMember){root.innerHTML='<p class="account-note">参加前でも地図と図鑑を利用できます。</p>';return;}root.innerHTML=communityMembers.length?communityMembers.map(m=>`<article class="community-member"><button type="button" class="member-avatar" data-profile="${esc(m.accountId)}" aria-label="${esc(m.displayName||m.loginName)}のプロフィール">${m.avatarDataUrl?`<img src="${m.avatarDataUrl}" alt="">`:esc((m.displayName||m.loginName||'?').slice(0,1).toUpperCase())}</button><div><strong>${esc(m.displayName||m.loginName)}</strong><small>アカウントID：${esc(m.accountId)}</small>${m.avatarUrl&&!m.avatarDataUrl?'<small>アイコンを読み込めませんでした</small>':''}<p>${esc(m.message||'ひとことはまだありません')}</p></div></article>`).join(''):'<p class="account-note">メンバー情報を読み込んでいます。更新を押してください。</p>';}
   function resizeAvatar(source){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(source),image=new Image();image.onload=()=>{const side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);URL.revokeObjectURL(url);canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('アイコンを処理できませんでした')),'image/jpeg',.82);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('アイコンを読み込めませんでした'));};image.src=url;});}
   async function uploadAvatar(source){if(!communitySession)throw new Error('アカウントにログインしてください');const blob=source instanceof Blob?source:await(await fetch(source)).blob();const compact=await resizeAvatar(blob),form=new FormData();form.append('avatar',compact,'avatar.jpg');const upload=await piFetch('/api/v1/account/me/avatar',{method:'PUT',body:form});const result=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(result.error||`アイコンの保存に失敗しました（${upload.status}）`);if(!result.account?.avatarUrl)throw new Error('サーバーがアイコンの保存を確認できませんでした');const response=await serverRequest('/api/v1/account/me/avatar-updated',{method:'POST'});return response.account;}
-  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
+  function switchView(id){if(!communitySession&&id!=='account-view')id='account-view';currentView=id;document.body.classList.toggle('map-mode',id==='map-view');placeSyncBanner(id);$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('selected',b.dataset.view===id));if(id==='map-view'){setTimeout(()=>mainMap?.invalidateSize(),80);refreshGuideReactions();}if(id==='book-view'){renderBook();refreshGuideReactions();}if(id==='account-view')renderAccount();if(id==='calendar-view')renderCalendar();if(id==='survey-view')renderSurvey();revealNavItem(id);if(id==='community-view'){renderCommunity();if(communitySession?.communityMember)refreshCommunityMembers().catch(e=>notify(e.message||'メンバーを取得できませんでした'));}renderSyncBanner();if(id==='map-view'||id==='book-view')checkForSharedUpdates();}
   // 地図の絞り込み（Android版と同じ作り）：上の列で絞り込みの種類を選び、選んだ種類のタグの列だけを出す
   const FILTER_GROUPS_KEY='biodiary-map-filter-groups';
   const selectedFilterGroups=(()=>{try{const saved=JSON.parse(localStorage.getItem(FILTER_GROUPS_KEY)||'null');if(Array.isArray(saved))return new Set(saved.map(String));}catch{}return new Set(['season','time']);})();
@@ -440,28 +448,307 @@
     if(activeShareOwners.size&&(!o.isShared||!activeShareOwners.has(o.owner?.accountId)))activeShareOwners.clear();
     closeModal();renderSeasons();renderBuiltInFilters();renderCustomFilters();renderSharingFilters();
     switchView('map-view');renderMapPins();
-    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);});
+    requestAnimationFrame(()=>{if(currentView!=='map-view'||!mainMap)return;mainMap.invalidateSize();mainMap.setView([point.lat,point.lng],13);selectMapRecord(o.id,{pan:'focus'});});
   }
   const observationPhotos=o=>Array.isArray(o.photos)&&o.photos.length?o.photos.slice(0,4):[o.photo||null];
   const photoUrls=new WeakMap();
   function photoUrl(o){if(!(o.photo instanceof Blob))return '';let url=photoUrls.get(o.photo);if(!url){url=URL.createObjectURL(o.photo);photoUrls.set(o.photo,url);}return url;}
   function renderMapPins(){
     if(!mainMap)return;
-    pinLayer.clearLayers();
+    pinLayer.clearLayers();mapMarkers.clear();
     const matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o));
-    list.forEach(o=>{
-      const point=mapPoint(o),node=document.createElement('div');
-      node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(o.category));
-      node.innerHTML='<img alt="">'+avatarBadge(o);node.querySelector('img').src=photoUrl(o);
-    const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
-      L.marker([point.lat,point.lng],{icon}).addTo(pinLayer).on('click',()=>showObservation(o.id));
+    // 100m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいものを出し、右上に「+n」、左上に投稿した人のアイコンを並べる
+    clusterMapRecords(list).forEach(({top,members})=>{
+      const point=mapPoint(top),node=document.createElement('div');
+      node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(top.category));
+      node.innerHTML='<img alt="">'+clusterAvatars(top,members)+(members.length>1?`<span class="pin-count">+${members.length-1}</span>`:'');node.querySelector('img').src=photoUrl(top);
+      const icon=L.divIcon({className:'',html:node.outerHTML,iconSize:[52,52],iconAnchor:[0,52]});
+      const marker=L.marker([point.lat,point.lng],{icon,title:members.length>1?`${mapRecordName(top)} ほか${members.length-1}件`:mapRecordName(top)}).addTo(pinLayer).on('click',event=>{L.DomEvent.stopPropagation(event);selectMapRecord(top.id,{pan:'center'});});
+      members.forEach(o=>mapMarkers.set(o.id,marker));
     });
-    $('#map-summary').textContent=list.length+'件の観察記録'+(activeSeasons.size?' · '+[...activeSeasons].join('・')+'の記録':'')+(matched.length>list.length?' · 位置情報のない'+(matched.length-list.length)+'件は図鑑から確認できます':'');
+    if(selectedMapId&&!list.some(o=>o.id===selectedMapId))selectedMapId='';
+    highlightSelectedPin();renderMapSheet(matched,list);renderActiveFilters();
   }
+  // ---- 下のメニュー：狭い画面では横に送れるようにし、隠れている側に矢印を出す ----
+  function updateNavArrows(){const scroller=$('.nav-scroll');if(!scroller)return;const max=scroller.scrollWidth-scroller.clientWidth;$('.nav-arrow.left').hidden=scroller.scrollLeft<=2;$('.nav-arrow.right').hidden=scroller.scrollLeft>=max-2;}
+  function initNavScroll(){const scroller=$('.nav-scroll');if(!scroller)return;scroller.addEventListener('scroll',updateNavArrows,{passive:true});window.addEventListener('resize',updateNavArrows);
+    $('.nav-arrow.left').onclick=()=>scroller.scrollBy({left:-scroller.clientWidth*.6,behavior:'smooth'});$('.nav-arrow.right').onclick=()=>scroller.scrollBy({left:scroller.clientWidth*.6,behavior:'smooth'});requestAnimationFrame(updateNavArrows);}
+  function revealNavItem(id){const scroller=$('.nav-scroll'),item=$(`.nav-item[data-view="${id}"]`);if(!scroller||!item)return;const left=item.offsetLeft-scroller.offsetLeft,right=left+item.offsetWidth;if(left<scroller.scrollLeft)scroller.scrollTo({left:left-24,behavior:'smooth'});else if(right>scroller.scrollLeft+scroller.clientWidth)scroller.scrollTo({left:right-scroller.clientWidth+24,behavior:'smooth'});requestAnimationFrame(updateNavArrows);}
+  // ---- 生きものの名前でまとめる：種（和名）があれば和名、なければ名前。ひらがなとカタカナ、全角と半角、空白の有無は同じものとして扱う ----
+  function normalizeCreatureName(value){return String(value||'').normalize('NFKC').replace(/[\s　]+/g,'').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).toLowerCase();}
+  const creatureLabel=o=>String(o.species||'').trim()||String(o.name||'').trim();
+  // 図鑑と「同じ生きもの」：カレンダーと同じく和名→名前。どちらもなければ学名
+  const bookLabel=o=>creatureLabel(o)||String(o.scientificName||'').trim();
+  const mostUsedLabel=labels=>[...labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];
+  const creatureKey=o=>o.instant?'':normalizeCreatureName(creatureLabel(o));
+  // 同じ生きものの記録をまとめる。見出しには、いちばん多く使われている書き方を出す
+  function groupByCreature(list){const groups=new Map();for(const o of list){const key=creatureKey(o);if(!key)continue;let g=groups.get(key);if(!g){g={key,labels:new Map(),records:[]};groups.set(key,g);}g.records.push(o);const label=creatureLabel(o);g.labels.set(label,(g.labels.get(label)||0)+1);}
+    for(const g of groups.values())g.label=[...g.labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];return [...groups.values()];}
+  // ---- カレンダー：初見日（その年に初めて見た日、去年との比べ）と出現暦（どの月に見られるか） ----
+  let calendarScope='own',calendarYear=new Date().getFullYear(),calendarGridYears='all';
+  const MONTH_LABELS=['1','2','3','4','5','6','7','8','9','10','11','12'];
+  // 年をまたいで比べるため、月日だけを同じ年（うるう年の2000年）の日付にする
+  const monthDayValue=t=>{const d=new Date(t);return Date.UTC(2000,d.getMonth(),d.getDate());};
+  const recordYear=t=>new Date(t).getFullYear();
+  const shortDate=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()}`;};
+  function calendarRecords(){return observations.filter(o=>!o.instant&&Number(o.date)>0&&creatureKey(o)&&(calendarScope==='own'?isOwnObservation(o):o.isShared));}
+  function firstRecordIn(group,year){let first=null;for(const o of group.records)if(recordYear(o.date)===year&&(!first||Number(o.date)<Number(first.date)))first=o;return first;}
+  function initCalendar(){
+    $$('[data-calendar-scope]').forEach(b=>b.onclick=()=>{calendarScope=b.dataset.calendarScope;$$('[data-calendar-scope]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});renderCalendar();});
+    $('#calendar-prev').onclick=()=>{calendarYear--;renderCalendar();};$('#calendar-next').onclick=()=>{calendarYear++;renderCalendar();};
+  }
+  function firstSightingRow(group,current,previous,isNew){
+    let compare;
+    if(current&&previous){const diff=Math.round((monthDayValue(current.date)-monthDayValue(previous.date))/86400000);compare=diff===0?'<span class="cal-same">去年と同じ日</span>':diff<0?`<span class="cal-early">${-diff}日早い</span>`:`<span class="cal-late">${diff}日遅い</span>`;}
+    else if(current)compare=isNew?'<span class="cal-new">初めての記録</span>':'<span class="cal-muted">去年は記録なし</span>';
+    else compare='<span class="cal-muted">今年はまだ</span>';
+    const open=(current||previous).id;
+    return `<button type="button" class="cal-row" data-open="${esc(open)}"><strong>${esc(group.label)}</strong><span class="cal-date">${current?shortDate(current.date):'—'}</span><span class="cal-date cal-prev">${previous?shortDate(previous.date):'—'}</span><span class="cal-compare">${compare}</span></button>`;
+  }
+  function renderCalendar(){
+    const root=$('#calendar-content');if(!root)return;
+    const thisYear=new Date().getFullYear();if(calendarYear>thisYear)calendarYear=thisYear;
+    $('#calendar-year-label').textContent=calendarYear+'年';$('#calendar-next').disabled=calendarYear>=thisYear;
+    const groups=groupByCreature(calendarRecords());
+    if(!groups.length){root.innerHTML=`<div class="empty-state">${calendarScope==='own'?'名前の入った自分の記録がまだありません。':'共有された記録がまだありません。'}</div>`;return;}
+    const rows=groups.map(g=>({g,current:firstRecordIn(g,calendarYear),previous:firstRecordIn(g,calendarYear-1),isNew:!g.records.some(o=>recordYear(o.date)<calendarYear)}));
+    const seen=rows.filter(r=>r.current).sort((a,b)=>monthDayValue(a.current.date)-monthDayValue(b.current.date)||a.g.label.localeCompare(b.g.label,'ja'));
+    const notYet=rows.filter(r=>!r.current&&r.previous).sort((a,b)=>monthDayValue(a.previous.date)-monthDayValue(b.previous.date));
+    const head=`<div class="cal-row cal-head" aria-hidden="true"><span>生きもの</span><span class="cal-date">${calendarYear}年</span><span class="cal-date cal-prev">${calendarYear-1}年</span><span class="cal-compare">去年と比べて</span></div>`;
+    const first=`<article class="profile-card calendar-card"><h2>初見日</h2><p class="account-note">その年に初めて記録した日です。押すとその記録を開きます。</p>${seen.length?head+seen.map(r=>firstSightingRow(r.g,r.current,r.previous,r.isNew)).join(''):`<p class="account-note">${calendarYear}年の記録はまだありません。</p>`}${notYet.length?`<h3 class="cal-subhead">去年は見られて、${calendarYear}年はまだ</h3>${notYet.map(r=>firstSightingRow(r.g,null,r.previous,false)).join('')}`:''}</article>`;
+    // 出現暦：月ごとの記録の数。すべての年をまとめるか、選んだ年だけにするかを選べる
+    const gridRows=groups.map(g=>{const counts=Array(12).fill(0);g.records.forEach(o=>{if(calendarGridYears==='all'||recordYear(o.date)===calendarYear)counts[new Date(o.date).getMonth()]++;});return{g,counts};}).filter(r=>r.counts.some(Boolean))
+      .sort((a,b)=>a.counts.findIndex(Boolean)-b.counts.findIndex(Boolean)||b.counts.reduce((x,y)=>x+y)-a.counts.reduce((x,y)=>x+y)||a.g.label.localeCompare(b.g.label,'ja'));
+    const nowMonth=calendarYear===thisYear||calendarGridYears==='all'?new Date().getMonth():-1;
+    const level=n=>n===0?0:n===1?1:n<=3?2:3;
+    const grid=`<article class="profile-card calendar-card"><div class="settings-title"><h2>出現暦</h2><div class="segmented small" role="group" aria-label="出現暦に使う年"><button type="button" data-grid-years="all" class="${calendarGridYears==='all'?'active':''}" aria-pressed="${calendarGridYears==='all'}">すべての年</button><button type="button" data-grid-years="year" class="${calendarGridYears==='year'?'active':''}" aria-pressed="${calendarGridYears==='year'}">${calendarYear}年</button></div></div><p class="account-note">記録のあった月に色を付けています。色が濃いほど記録が多い月です。</p>
+      ${gridRows.length?`<div class="phenology" role="table" aria-label="出現暦"><div class="ph-row ph-head" role="row"><span role="columnheader">生きもの</span>${MONTH_LABELS.map((m,i)=>`<span role="columnheader" class="${i===nowMonth?'now':''}">${m}</span>`).join('')}</div>${gridRows.map(({g,counts})=>`<div class="ph-row" role="row"><span role="rowheader" title="${esc(g.label)}">${esc(g.label)}</span>${counts.map((n,i)=>`<span role="cell" class="ph-cell lv${level(n)}${i===nowMonth?' now':''}" title="${i+1}月：${n}件" aria-label="${i+1}月 ${n}件"></span>`).join('')}</div>`).join('')}</div>`:`<p class="account-note">${calendarYear}年の記録はまだありません。</p>`}</article>`;
+    root.innerHTML=first+grid;
+    root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>showObservation(b.dataset.open));
+    root.querySelectorAll('[data-grid-years]').forEach(b=>b.onclick=()=>{calendarGridYears=b.dataset.gridYears;renderCalendar();});
+  }
+  // ---- 調査（定点調査）：地点を作り、記録を手で入れて、年×月の表で移り変わりを見る。地点はサーバーに保存する ----
+  let surveySpots=[],surveyAccount='',surveyLoaded=false,surveyLoading=null,surveyOpenId='';
+  const surveyCacheKey=()=>'biodiary-survey-spots-'+(communitySession?.accountId||'');
+  const surveyDate=t=>{const d=new Date(t);return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;};
+  function saveSurveyCache(){try{localStorage.setItem(surveyCacheKey(),JSON.stringify(surveySpots));}catch{}}
+  function upsertSurveySpot(spot){const i=surveySpots.findIndex(s=>s.id===spot.id);if(i>=0)surveySpots[i]=spot;else surveySpots.push(spot);saveSurveyCache();}
+  // 地点の一覧を読む。読めないときは、前に読んだもの（端末に残したもの）を出す
+  function ensureSurveySpots(){
+    const account=communitySession?.accountId||'';
+    if(surveyAccount!==account){surveyAccount=account;surveyLoaded=false;surveyOpenId='';try{surveySpots=JSON.parse(localStorage.getItem(surveyCacheKey())||'[]')||[];}catch{surveySpots=[];}}
+    if(surveyLoaded)return Promise.resolve();
+    if(!surveyLoading)surveyLoading=serverRequest('/api/v1/survey-spots').then(body=>{surveySpots=Array.isArray(body.spots)?body.spots:[];surveyLoaded=true;saveSurveyCache();}).finally(()=>{surveyLoading=null;});
+    return surveyLoading;
+  }
+  function spotRecords(spot){const ids=new Set(spot.observationIds||[]);return observations.filter(o=>ids.has(o.id)).sort((a,b)=>Number(a.date)-Number(b.date));}
+  function renderSurvey(){
+    const root=$('#survey-content');if(!root||!communitySession)return;
+    const waiting=!surveyLoaded;
+    ensureSurveySpots().then(()=>{if(waiting&&currentView==='survey-view')renderSurvey();}).catch(error=>{if(waiting&&currentView==='survey-view'){notify(error.message||'地点を読み込めませんでした');renderSurveyNow(root,error.message||'地点を読み込めませんでした');}});
+    renderSurveyNow(root,'');
+  }
+  function renderSurveyNow(root,error){const spot=surveySpots.find(s=>s.id===surveyOpenId);if(spot)renderSurveySpot(root,spot);else{surveyOpenId='';renderSurveyList(root,error);}}
+  function renderSurveyList(root,error){
+    root.innerHTML=`<div class="section-heading"><div><p class="eyebrow">SURVEY</p><h1>調査</h1></div><button type="button" id="survey-add" class="primary-button">＋ 地点を作る</button></div>
+      <p class="book-hint">同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。</p>
+      ${error?`<p class="account-note survey-error">${esc(error)}（端末に残っている地点を出しています）</p>`:''}
+      ${surveySpots.length?`<div class="survey-list">${surveySpots.map(spot=>{const records=spotRecords(spot),last=records[records.length-1];return `<button type="button" class="survey-spot-card" data-spot="${esc(spot.id)}">${last?`<img src="${photoUrl(last)}" alt="">`:'<span class="survey-spot-empty" aria-hidden="true">◎</span>'}<span class="survey-spot-text"><strong>${esc(spot.name)}</strong><small>${records.length}件の記録${last?` · 最新 ${esc(surveyDate(last.date))}`:''}</small>${spot.memo?`<small class="survey-memo">${esc(spot.memo)}</small>`:''}</span><span class="survey-chevron" aria-hidden="true">›</span></button>`;}).join('')}</div>`
+        :`<div class="empty-state">${surveyLoading?'地点を読み込んでいます…':'まだ地点がありません。「＋ 地点を作る」から始めましょう。'}</div>`}`;
+    $('#survey-add').onclick=()=>editSurveySpot();
+    root.querySelectorAll('[data-spot]').forEach(b=>b.onclick=()=>openSurveySpot(b.dataset.spot));
+  }
+  // 地点のページ：ブラウザの戻る（Android の戻る）でも一覧に戻れるよう、履歴に残す
+  function openSurveySpot(id,replace=false){surveyOpenId=id;const state={...(history.state||{}),surveySpot:id};if(replace)history.replaceState(state,'');else history.pushState(state,'');renderSurvey();window.scrollTo({top:0});}
+  function closeSurveySpot(){if(history.state?.surveySpot)history.back();else{surveyOpenId='';renderSurvey();}}
+  function surveyPopState(event){const id=event.state?.surveySpot||'';if(currentView!=='survey-view'){surveyOpenId=id;return;}if(id===surveyOpenId)return;surveyOpenId=id;renderSurvey();}
+  function renderSurveySpot(root,spot){
+    const index=surveySpots.indexOf(spot),prev=surveySpots[index-1],next=surveySpots[index+1],records=spotRecords(spot);
+    const now=new Date(),thisYear=now.getFullYear();
+    const years=[...new Set([thisYear,...records.map(o=>recordYear(o.date))])].sort((a,b)=>b-a);
+    const cells=new Map();records.forEach(o=>{const d=new Date(o.date),key=d.getFullYear()+'-'+d.getMonth();if(!cells.has(key))cells.set(key,[]);cells.get(key).push(o);});
+    const cell=(y,m)=>{const items=cells.get(y+'-'+m);if(!items){const future=y>thisYear||(y===thisYear&&m>now.getMonth());return `<span class="sg-cell empty${future?' future':''}${y===thisYear&&m===now.getMonth()?' now':''}" aria-label="${y}年${m+1}月 記録なし"></span>`;}
+      const latest=items[items.length-1];return `<button type="button" class="sg-cell${y===thisYear&&m===now.getMonth()?' now':''}" data-cell="${y}-${m}" aria-label="${y}年${m+1}月 ${items.length}件"><img src="${photoUrl(latest)}" alt="">${items.length>1?`<span class="sg-count">${items.length}</span>`:''}</button>`;};
+    root.innerHTML=`<div class="survey-nav"><button type="button" id="survey-back" class="quiet-button">‹ 地点の一覧</button><div class="survey-step"><button type="button" id="survey-prev" class="icon-button" aria-label="前の地点"${prev?'':' disabled'}>‹</button><span>${index+1} / ${surveySpots.length}</span><button type="button" id="survey-next" class="icon-button" aria-label="次の地点"${next?'':' disabled'}>›</button></div></div>
+      <div class="section-heading"><div><p class="eyebrow">SURVEY SPOT</p><h1>${esc(spot.name)}</h1></div><button type="button" id="survey-edit" class="secondary-button">編集</button></div>
+      ${spot.memo?`<p class="account-note survey-memo-full">${esc(spot.memo)}</p>`:''}
+      <div class="button-row survey-actions"><button type="button" id="survey-add-records" class="primary-button">＋ 記録を入れる</button>${spot.latitude!=null?'<button type="button" id="survey-show-map" class="secondary-button">地図で見る</button>':''}</div>
+      <p class="book-hint">${records.length}件の記録。行が年、列が月です。写真を押すと、その月の記録を開きます。</p>
+      <div class="survey-grid-wrap"><div class="survey-grid" role="table" aria-label="${esc(spot.name)}の記録"><div class="sg-row sg-head" role="row"><span></span>${MONTH_LABELS.map((label,m)=>`<span role="columnheader" class="${m===now.getMonth()?'now':''}">${label}月</span>`).join('')}</div>${years.map(y=>`<div class="sg-row" role="row"><span class="sg-year" role="rowheader">${y}</span>${MONTH_LABELS.map((_,m)=>cell(y,m)).join('')}</div>`).join('')}</div></div>`;
+    $('#survey-back').onclick=closeSurveySpot;
+    if(prev)$('#survey-prev').onclick=()=>openSurveySpot(prev.id,true);
+    if(next)$('#survey-next').onclick=()=>openSurveySpot(next.id,true);
+    $('#survey-edit').onclick=()=>editSurveySpot(spot);
+    $('#survey-add-records').onclick=()=>openSurveyPicker(spot);
+    if(spot.latitude!=null)$('#survey-show-map').onclick=()=>{switchView('map-view');setTimeout(()=>mainMap?.setView([spot.latitude,spot.longitude],16),120);};
+    root.querySelectorAll('[data-cell]').forEach(b=>b.onclick=()=>{const items=cells.get(b.dataset.cell)||[];if(items.length===1)return showObservation(items[0].id);const [y,m]=b.dataset.cell.split('-').map(Number);
+      showModal(`${esc(spot.name)}・${y}年${m+1}月`,`<div class="survey-pick-list">${items.map(o=>`<button type="button" class="survey-pick" data-open="${esc(o.id)}"><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}</small></span></button>`).join('')}</div>`);
+      $$('#modal-root [data-open]').forEach(x=>x.onclick=()=>showObservation(x.dataset.open));});
+    // 表は今の月が見えるところまで送っておく
+    const wrap=$('.survey-grid-wrap',root),current=$('.sg-head .now',root);if(wrap&&current&&wrap.scrollWidth>wrap.clientWidth)wrap.scrollLeft=Math.max(0,current.offsetLeft+current.offsetWidth-wrap.clientWidth+8);
+  }
+  async function surveyRecordRequest(spot,observationId,method){const body=await serverRequest(`/api/v1/survey-spots/${encodeURIComponent(spot.id)}/records/${encodeURIComponent(observationId)}`,{method});if(body.spot)upsertSurveySpot(body.spot);return body.spot;}
+  // 記録を入れる：地点に位置があれば近い順、なければ新しい順。自分の記録だけ
+  function openSurveyPicker(spot){
+    const inSpot=new Set(spot.observationIds||[]),center=spot.latitude!=null?{lat:spot.latitude,lng:spot.longitude}:null;
+    const candidates=observations.filter(o=>isOwnObservation(o)&&!inSpot.has(o.id)).map(o=>{const p=mapPoint(o);return{o,km:center&&p?distanceKm(center,p):null};})
+      .sort((a,b)=>center?(a.km??1e9)-(b.km??1e9)||Number(b.o.date)-Number(a.o.date):Number(b.o.date)-Number(a.o.date));
+    const chosen=new Set();let limit=60;
+    showModal('記録を入れる',`<p class="account-note">${center?'地点から近い順':'新しい順'}に並べています。入れる記録を選んでください。</p><input id="survey-pick-search" class="survey-search" type="search" placeholder="名前で絞り込む"><div id="survey-pick-list" class="survey-pick-list"></div><div class="modal-actions"><button type="button" id="survey-pick-save" class="primary-button" disabled>選んだ記録を入れる</button></div>`);
+    const draw=()=>{const q=normalizeCreatureName($('#survey-pick-search').value),list=candidates.filter(c=>!q||normalizeCreatureName(mapRecordName(c.o)+(c.o.species||'')).includes(q));
+      $('#survey-pick-list').innerHTML=(list.length?list.slice(0,limit).map(({o,km})=>`<label class="survey-pick"><input type="checkbox" value="${esc(o.id)}"${chosen.has(o.id)?' checked':''}><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}${km!=null?` · ${distanceLabel(km)}`:''}</small></span></label>`).join(''):'<p class="account-note">入れられる記録がありません。</p>')+(list.length>limit?'<button type="button" id="survey-pick-more" class="secondary-full">もっと見る</button>':'');
+      $$('#survey-pick-list input').forEach(box=>box.onchange=()=>{if(box.checked)chosen.add(box.value);else chosen.delete(box.value);const save=$('#survey-pick-save');save.disabled=!chosen.size;save.textContent=chosen.size?`${chosen.size}件を入れる`:'選んだ記録を入れる';});
+      const more=$('#survey-pick-more');if(more)more.onclick=()=>{limit+=60;draw();};};
+    $('#survey-pick-search').oninput=()=>{limit=60;draw();};draw();
+    $('#survey-pick-save').onclick=async()=>{const button=$('#survey-pick-save');setButtonLoading(button,true,'入れています…');let added=0;
+      try{for(const id of chosen){await surveyRecordRequest(spot,id,'PUT');added++;}closeModal();notify(added+'件を入れました');}
+      catch(error){setButtonLoading(button,false);notify(error.message||'記録を入れられませんでした');}
+      finally{if(currentView==='survey-view')renderSurvey();}};
+  }
+  // 記録の詳細から：どの地点に入れるかを選ぶ（押すたびに入れる・外す）
+  async function chooseSurveySpots(o){
+    showModal('調査の地点に入れる','<p class="account-note">地点を読み込んでいます…</p>');const modal=$('#modal-root .modal');
+    try{await ensureSurveySpots();}catch(error){if(modal.isConnected)notify(error.message||'地点を読み込めませんでした');if(!surveySpots.length)return;}
+    if(!modal.isConnected)return;
+    const draw=()=>{const point=mapPoint(o);
+      showModal('調査の地点に入れる',`<p class="account-note"><strong>${esc(mapRecordName(o))}</strong>（${esc(surveyDate(o.date))}）を入れる地点を選んでください。もう一度押すと外します。</p>${surveySpots.length?`<div class="survey-pick-list">${surveySpots.map(spot=>{const on=(spot.observationIds||[]).includes(o.id),km=point&&spot.latitude!=null?distanceKm(point,{lat:spot.latitude,lng:spot.longitude}):null;return `<button type="button" class="survey-pick survey-toggle${on?' on':''}" data-spot="${esc(spot.id)}" aria-pressed="${on}"><span class="survey-check" aria-hidden="true">${on?'✓':''}</span><span><strong>${esc(spot.name)}</strong><small>${(spot.observationIds||[]).length}件${km!=null?` · ここから${distanceLabel(km)}`:''}</small></span></button>`;}).join('')}</div>`:'<p class="account-note">まだ地点がありません。</p>'}<div class="modal-actions"><button type="button" id="survey-new-for-record" class="secondary-full">＋ 新しい地点を作って入れる</button><button type="button" id="survey-back-detail" class="secondary-full">記録に戻る</button></div>`);
+      $$('#modal-root [data-spot]').forEach(b=>b.onclick=async()=>{const spot=surveySpots.find(s=>s.id===b.dataset.spot);if(!spot)return;const on=(spot.observationIds||[]).includes(o.id);b.disabled=true;
+        try{await surveyRecordRequest(spot,o.id,on?'DELETE':'PUT');notify(on?`「${spot.name}」から外しました`:`「${spot.name}」に入れました`);draw();}catch(error){b.disabled=false;notify(error.message||'変更できませんでした');}});
+      $('#survey-new-for-record').onclick=()=>editSurveySpot(null,o);
+      $('#survey-back-detail').onclick=()=>showObservation(o.id);};
+    draw();
+  }
+  // 地点を作る・直す。位置は地図を押して決める（なくてもよい）
+  function editSurveySpot(spot=null,withRecord=null){
+    let point=spot&&spot.latitude!=null?{lat:spot.latitude,lng:spot.longitude}:withRecord?mapPoint(withRecord):null;
+    showModal(spot?'地点を編集':'地点を作る',`<label class="form-field">地点の名前<input id="survey-name" maxlength="40" value="${esc(spot?.name||'')}" placeholder="例：裏山の池"></label><label class="form-field">メモ（調べ方・回る順番など）<textarea id="survey-memo" maxlength="500" rows="3">${esc(spot?.memo||'')}</textarea></label><p class="form-field">位置（地図を押して決めます。なくてもかまいません）</p><div id="survey-map" class="location-map"></div><p id="survey-map-status" class="account-note"></p><div class="button-row"><button type="button" id="survey-here" class="secondary-button">現在地にする</button><button type="button" id="survey-clear-point" class="secondary-button">位置をなしにする</button></div>${spot?'<button type="button" id="survey-delete" class="danger-link survey-delete">この地点を削除</button>':''}<div class="modal-actions"><button type="button" id="survey-save" class="primary-button">${spot?'保存':withRecord?'作って記録を入れる':'作る'}</button></div>`);
+    let map=null,marker=null;
+    const status=()=>{$('#survey-map-status').textContent=point?`位置：${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`:'位置：なし';};
+    const place=p=>{point=p;if(map){if(!p){marker?.remove();marker=null;}else if(marker)marker.setLatLng([p.lat,p.lng]);else marker=L.marker([p.lat,p.lng],{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(map);}status();};
+    if(typeof L!=='undefined')requestAnimationFrame(()=>{const el=$('#survey-map');if(!el)return;// 位置がまだなければ、いちばん新しい自分の記録のあたりから始める（地図の画面が隠れていると、地図の中心は正しく取れない）
+      const recent=observations.filter(isOwnObservation).sort((x,y)=>Number(y.date)-Number(x.date)).map(mapPoint).find(Boolean),start=point||recent||{lat:36.2,lng:138.25};map=L.map(el,{scrollWheelZoom:false}).setView([start.lat,start.lng],point?15:recent?13:5);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);map.on('click',e=>place({lat:e.latlng.lat,lng:e.latlng.lng}));place(point);modalCleanup=()=>{map?.remove();map=null;};setTimeout(()=>map?.invalidateSize(),150);});
+    status();
+    $('#survey-here').onclick=async()=>{const b=$('#survey-here');setButtonLoading(b,true,'取得しています…');try{const here=await currentPosition();place(here);map?.setView([here.lat,here.lng],16);}catch(error){notify(error.message);}finally{setButtonLoading(b,false);}};
+    $('#survey-clear-point').onclick=()=>place(null);
+    if(spot)$('#survey-delete').onclick=async()=>{if(!confirm(`地点「${spot.name}」を削除しますか？入れた記録そのものは消えません。`))return;try{await serverRequest('/api/v1/survey-spots/'+encodeURIComponent(spot.id),{method:'DELETE'});surveySpots=surveySpots.filter(s=>s.id!==spot.id);saveSurveyCache();closeModal();notify('地点を削除しました');if(surveyOpenId===spot.id)closeSurveySpot();else renderSurvey();}catch(error){notify(error.message||'削除できませんでした');}};
+    $('#survey-save').onclick=async()=>{const name=$('#survey-name').value.trim();if(!name)return notify('地点の名前を入力してください');const button=$('#survey-save');setButtonLoading(button,true,'保存しています…');
+      const values={name,memo:$('#survey-memo').value.trim(),latitude:point?point.lat:null,longitude:point?point.lng:null};
+      try{const body=spot?await serverRequest('/api/v1/survey-spots/'+encodeURIComponent(spot.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)})
+          :await serverRequest('/api/v1/survey-spots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:newId(),...values})});
+        upsertSurveySpot(body.spot);if(withRecord)await surveyRecordRequest(body.spot,withRecord.id,'PUT');
+        closeModal();notify(spot?'地点を保存しました':withRecord?`「${name}」を作って記録を入れました`:`地点「${name}」を作りました`);
+        if(withRecord){showObservation(withRecord.id);if(currentView==='survey-view')renderSurvey();}else if(currentView==='survey-view'){if(!spot)openSurveySpot(body.spot.id);else renderSurvey();}}
+      catch(error){setButtonLoading(button,false);notify(error.message||'保存できませんでした');}};
+  }
+  // ---- 地図の下の一覧（スマホは下から引き出すシート、768px以上は左の一覧） ----
+  // 何も選んでいないときは新しい順、ピンを選んだらその記録から近い順に並べる。詳細はこれまでどおりダイアログで開く
+  const mapMarkers=new Map();
+  let selectedMapId='',mapSheetPane='records',mapListLimit=50;
+  const wideMapLayout=()=>window.matchMedia('(min-width:768px)').matches;
+  function setSheetState(state){const sheet=$('#map-sheet');if(!sheet)return;sheet.dataset.state=state;sheet.style.height='';$('#map-sheet-handle').setAttribute('aria-expanded',String(state==='half'));}
+  function showSheetPane(pane){mapSheetPane=pane;$('#map-sheet-records').hidden=pane!=='records';$('#map-sheet-filters').hidden=pane!=='filters';$('#map-filter-button').setAttribute('aria-pressed',String(pane==='filters'));$('#map-filter-button').classList.toggle('active',pane==='filters');$('#map-sheet-body').scrollTop=0;}
+  function distanceKm(a,b){const rad=Math.PI/180,dLat=(b.lat-a.lat)*rad,dLng=(b.lng-a.lng)*rad,h=Math.sin(dLat/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dLng/2)**2;return 12742*Math.asin(Math.min(1,Math.sqrt(h)));}
+  function distanceLabel(km){return km<1?Math.round(km*1000/10)*10+'m':km<10?km.toFixed(1)+'km':Math.round(km).toLocaleString('ja-JP')+'km';}
+  function mapRecordName(o){return String(o.name||'').trim()||'名前未入力';}
+  function mapRecordPlace(o){return o.locationPrivate?(o.prefecture?o.prefecture+'（場所の詳細は非公開）':'場所の詳細は非公開'):(o.place||'');}
+  function mapRecordOwner(o){if(!o.isShared||!o.owner?.accountId||o.owner.accountId===communitySession?.accountId)return '';const owner=ownerFor(o);return owner?.displayName||owner?.loginName||'共有者';}
+  function highlightSelectedPin(){const chosen=mapMarkers.get(selectedMapId);new Set(mapMarkers.values()).forEach(marker=>{const on=marker===chosen;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
+  // ---- 地図のピンのまとめ ----
+  const CLUSTER_METERS=100;
+  const recordLikes=o=>Number(o.likeCount)||0,recordPostedAt=o=>Number(o.postedAt)||Number(o.date)||0;
+  const pinPriority=(a,b)=>recordLikes(b)-recordLikes(a)||recordPostedAt(b)-recordPostedAt(a)||String(a.id).localeCompare(String(b.id));
+  function clusterMapRecords(list){
+    const sorted=[...list].sort(pinPriority),points=new Map(sorted.map(o=>[o.id,mapPoint(o)])),used=new Set(),clusters=[];
+    const latSpan=CLUSTER_METERS/111320;
+    for(const top of sorted){
+      if(used.has(top.id))continue;used.add(top.id);
+      const center=points.get(top.id),members=[top];
+      for(const other of sorted){
+        if(used.has(other.id))continue;const p=points.get(other.id);
+        if(Math.abs(p.lat-center.lat)>latSpan)continue;
+        if(distanceKm(center,p)*1000<=CLUSTER_METERS){used.add(other.id);members.push(other);}
+      }
+      clusters.push({top,members});
+    }
+    return clusters;
+  }
+  // まとめたピンの左上のアイコン：投稿した人が2人以上なら、その人数分を並べる（3人まで）
+  function clusterAvatars(top,members){
+    const owners=[...new Set(members.map(o=>o.owner?.accountId||o.localAccountId||'').filter(Boolean))];
+    if(owners.length<2)return avatarBadge(top);
+    const shown=owners.slice(0,3).map(id=>{const member=communityMembers.find(m=>m.accountId===id),label=member?.displayName||member?.loginName||(id===communitySession?.accountId?(profile?.name||'自分'):'共有者');return `<span class="owner-avatar stacked" title="${esc(label)}">${member?.avatarDataUrl?`<img src="${esc(member.avatarDataUrl)}" alt="">`:esc(label.slice(0,1).toUpperCase())}</span>`;}).join('');
+    return `<span class="owner-avatars">${shown}${owners.length>3?`<span class="owner-avatar stacked more">+${owners.length-3}</span>`:''}</span>`;
+  }
+  // 選んだ記録の写真ピンを、地図の見えている範囲（上の検索欄と一覧のシートを除いた部分）の真ん中に出す。
+  // how='center' は拡大率をそのまま、'focus' は少なくとも12まで拡大する（一覧や図鑑から選んだとき）
+  function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;
+    const sheet=$('#map-sheet'),wide=wideMapLayout(),size=mainMap.getSize(),top=($('.map-overlay')?.offsetHeight||0)+10;
+    const left=wide&&sheet?sheet.offsetLeft+sheet.offsetWidth:0,bottom=!wide&&sheet?(sheet.dataset.state==='half'?sheet.parentElement.clientHeight*0.52:64):0;
+    const zoom=how==='focus'?Math.max(mainMap.getZoom(),12):mainMap.getZoom();
+    // ピンは場所の点から右上に写真が出るので、写真の真ん中（右に26px・上に26px）を基準にする
+    const photo=mainMap.project([point.lat,point.lng],zoom).add([26,-26]);
+    const visibleCenter=L.point((left+size.x)/2,(top+size.y-bottom)/2);
+    mainMap.setView(mainMap.unproject(photo.add(size.divideBy(2)).subtract(visibleCenter),zoom),zoom);}
+  function selectMapRecord(id,{pan=''}={}){const o=observations.find(x=>x.id===id);if(!o)return;selectedMapId=id;mapListLimit=50;showSheetPane('records');setSheetState('half');highlightSelectedPin();renderMapSheet();$('#map-sheet-body').scrollTop=0;if(pan)requestAnimationFrame(()=>revealOnMap(o,pan));}
+  function clearMapSelection(){selectedMapId='';mapListLimit=50;highlightSelectedPin();renderMapSheet();}
+  function renderMapSheet(matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o))){
+    if(!$('#map-sheet'))return;
+    const selected=list.find(o=>o.id===selectedMapId),origin=selected&&mapPoint(selected);
+    let rows=list.filter(o=>o!==selected).map(o=>({o,km:origin?distanceKm(origin,mapPoint(o)):null}));
+    rows.sort((a,b)=>origin?a.km-b.km:new Date(b.o.date)-new Date(a.o.date));
+    $('#map-summary').textContent=list.length+'件の記録';
+    $('#map-sheet-sort').textContent=selected?'選んだ記録から近い順':'新しい順';
+    $('#map-sheet-note').textContent=matched.length>list.length?'位置情報のない'+(matched.length-list.length)+'件は図鑑から確認できます':'';
+    $('#map-selected').innerHTML=selected?`<article class="map-selected-card" style="--genre-color:${categoryColor(selected.category)}"><span class="map-selected-photo">${selected.photo?`<img src="${photoUrl(selected)}" alt="">`:'<span class="map-record-empty">🌿</span>'}</span><div class="map-selected-text"><strong>${esc(mapRecordName(selected))}</strong>${selected.instant?'<small class="instant-badge">インスタント投稿（共有するには「編集」で名前とジャンルを入力）</small>':''}<small>${esc(selected.instant?'ジャンル未入力':selected.category||'')} · ${esc(seasonFor(selected.date).name)} · ${esc(localDateTime(selected.date))}</small>${mapRecordPlace(selected)?`<small>${esc(mapRecordPlace(selected))}</small>`:''}${mapRecordOwner(selected)?`<small>共有者：${esc(mapRecordOwner(selected))}</small>`:''}<div class="map-selected-actions"><button type="button" class="primary-button" data-map-detail="${esc(selected.id)}">詳細を見る</button><button type="button" class="quiet-button" data-map-clear>選択を解除</button></div></div></article><p class="map-list-label">${rows.length?'この記録から近い順':'ほかの記録はありません'}</p>`:'';
+    const shown=rows.slice(0,mapListLimit);
+    $('#map-record-list').innerHTML=(list.length?'':'<p class="map-list-empty">'+(observations.length?'条件に合う記録はありません。絞り込みを変えてみてください。':'まだ記録がありません。右下の「＋」から観察を記録できます。')+'</p>')+shown.map(({o,km})=>{const owner=mapRecordOwner(o),place=mapRecordPlace(o);return `<button type="button" class="map-record" data-map-record="${esc(o.id)}" style="--genre-color:${categoryColor(o.category)}"><span class="map-record-photo">${o.photo?`<img src="${photoUrl(o)}" alt="" loading="lazy">`:'<span class="map-record-empty">🌿</span>'}</span><span class="map-record-text"><strong>${esc(mapRecordName(o))}</strong><small>${esc(o.instant?'インスタント投稿':o.category||'')} · ${esc(localDateTime(o.date))}</small>${owner||place?`<small>${esc(owner?owner+(place?' · '+place:''):place)}</small>`:''}</span>${km!=null?`<span class="map-record-distance">${esc(distanceLabel(km))}</span>`:''}</button>`;}).join('')+(rows.length>shown.length?`<button type="button" class="quiet-button map-list-more" data-map-more>さらに表示（残り${rows.length-shown.length}件）</button>`:'');
+  }
+  // 地図の上：使っている絞り込みを「夏 ×」のように並べ、× で外せるようにする
+  function activeFilterItems(){return filterGroupDefinitions().filter(d=>filterGroupOn(d.key)).flatMap(d=>{const active=activeFilterValues(d.key);return d.values.filter(([value])=>active.has(value)).map(([value,label,color])=>({key:d.key,value,label:d.key==='season'?value:label,color}));});}
+  function renderActiveFilters(){const box=$('#active-filters');if(!box)return;const items=activeFilterItems();box.innerHTML=items.map(item=>`<button type="button" class="active-filter-chip" style="--tag-color:${esc(item.color)}" data-active-key="${esc(item.key)}" data-active-value="${esc(item.value)}" aria-label="${esc(item.label)}の絞り込みを外す">${esc(item.label)}<span aria-hidden="true">×</span></button>`).join('');box.hidden=!items.length;const count=$('#map-filter-count');count.textContent=String(items.length);count.hidden=!items.length;$('#map-filter-clear').hidden=!items.length;}
+  function afterFilterChange(key){renderMapFilters();renderMapPins();if(key==='share')renderSharingFilters(),renderBook();}
+  function clearAllMapFilters(){const keys=activeFilterItems();keys.forEach(item=>toggleFilterValue(item.key,item.value));renderMapFilters();renderMapPins();if(keys.some(item=>item.key==='share'))renderSharingFilters(),renderBook();}
+  // シートのつまみ：押すと開閉、上下に引っぱると途中で止めずに近い方へ寄せる
+  function initMapSheet(){
+    const sheet=$('#map-sheet'),handle=$('#map-sheet-handle');if(!sheet)return;
+    let drag=null;
+    handle.addEventListener('pointerdown',e=>{if(wideMapLayout()||e.button>0)return;drag={y:e.clientY,h:sheet.offsetHeight,moved:false,id:e.pointerId};sheet.classList.add('dragging');handle.setPointerCapture(e.pointerId);});
+    handle.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dy=drag.y-e.clientY;if(Math.abs(dy)>6)drag.moved=true;if(!drag.moved)return;const max=sheet.parentElement.clientHeight*0.82;sheet.style.height=Math.max(56,Math.min(max,drag.h+dy))+'px';});
+    const end=e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;sheet.classList.remove('dragging');if(!d.moved){sheet.style.height='';return;}const dy=d.y-e.clientY,state=Math.abs(dy)>40?(dy>0?'half':'collapsed'):sheet.dataset.state;setSheetState(state);handle.dataset.suppressClick='1';setTimeout(()=>delete handle.dataset.suppressClick,0);};
+    handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',end);
+    handle.addEventListener('click',()=>{if(handle.dataset.suppressClick||wideMapLayout())return;setSheetState(sheet.dataset.state==='half'?'collapsed':'half');});
+    handle.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();handle.click();});
+    $('#map-sheet-body').addEventListener('click',e=>{
+      const detail=e.target.closest('[data-map-detail]');if(detail)return showObservation(detail.dataset.mapDetail);
+      if(e.target.closest('[data-map-clear]'))return clearMapSelection();
+      if(e.target.closest('[data-map-more]')){mapListLimit+=50;return renderMapSheet();}
+      const record=e.target.closest('[data-map-record]');if(record)selectMapRecord(record.dataset.mapRecord,{pan:'focus'});
+    });
+    $('#map-filter-button').onclick=()=>{if(mapSheetPane==='filters'&&(wideMapLayout()||sheet.dataset.state==='half')){showSheetPane('records');return;}showSheetPane('filters');setSheetState('half');};
+    $('#map-filter-done').onclick=()=>showSheetPane('records');
+    $('#map-filter-clear').onclick=clearAllMapFilters;
+    $('#active-filters').onclick=e=>{const chip=e.target.closest('[data-active-key]');if(!chip)return;toggleFilterValue(chip.dataset.activeKey,chip.dataset.activeValue);afterFilterChange(chip.dataset.activeKey);};
+    document.addEventListener('keydown',e=>{if(e.key!=='Escape'||currentView!=='map-view'||$('#modal-root')?.children.length||wideMapLayout())return;if(sheet.dataset.state==='half')setSheetState('collapsed');});
+  }
+  // 共有記録のお知らせは、地図では検索欄の下に浮かせて出す
+  function placeSyncBanner(view){const banner=$('#sync-banner');if(!banner)return;if(view==='map-view')$('#map-banner-slot').append(banner);else if(banner.parentElement!==$('main'))$('main').prepend(banner);}
   function isOwnObservation(o){const accountId=communitySession?.accountId;return !!accountId && (o.owner?.accountId||o.localAccountId)===accountId;}
-  function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),cat=$('#book-category').value,sort=$('#book-sort').value;const groups=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!cat||o.category===cat)&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const name=(o.name||o.species||o.scientificName||'').trim();if(!name)return;if(!groups.has(name))groups.set(name,[]);groups.get(name).push(o);});const items=[...groups].map(([name,records])=>({name,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));$('#book-grid').innerHTML=items.length?items.map(({name,o})=>`<article class="creature-card" data-observation="${esc(o.id)}"><div class="creature-photo" style="--genre-color:${categoryColor(o.category)}">${o.photo?`<img alt="${esc(name)}" src="${photoUrl(o)}">`:'<div class="creature-empty">🌿</div>'}${avatarBadge(o)}${isOwnObservation(o)?`<button type="button" class="catalog-edit-shortcut" data-edit-observation="${esc(o.id)}" aria-label="${esc(name)}の記録を編集" title="編集">✎</button>`:''}</div><strong>${esc(name)}</strong></article>`).join(''):'<div class="empty-state">該当する観察記録はありません。</div>';$('#book-grid').onclick=e=>{const edit=e.target.closest('[data-edit-observation]');if(edit){const record=observations.find(o=>o.id===edit.dataset.editObservation);if(record&&isOwnObservation(record))openEditor(record);return;}const card=e.target.closest('[data-observation]');if(card)showObservation(card.dataset.observation);};}
+  // 図鑑。Android版と同じく、ジャンルごとに見出しを付けて並べる。まだ記録のないジャンルも見出しを出し、見出しを押すと畳める
+  let bookSort='newest';
+  const BOOK_COLLAPSED_KEY='biodiary-book-collapsed';
+  let bookCollapsed=new Set((()=>{try{return JSON.parse(localStorage.getItem(BOOK_COLLAPSED_KEY))||[];}catch{return [];}})());
+  function saveBookCollapsed(){localStorage.setItem(BOOK_COLLAPSED_KEY,JSON.stringify([...bookCollapsed]));}
+  function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),sort=bookSort;const entries=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const label=bookLabel(o),creature=normalizeCreatureName(label);if(!creature)return;const category=(CATEGORY_BY_NAME.get(o.category)||FALLBACK_CATEGORY).code,key=category+'\n'+creature;if(!entries.has(key))entries.set(key,{labels:new Map(),category,records:[]});const entry=entries.get(key);entry.records.push(o);entry.labels.set(label,(entry.labels.get(label)||0)+1);});const items=[...entries.values()].map(({labels,category,records})=>({name:mostUsedLabel(labels),category,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));
+    const card=({name,o})=>`<article class="creature-card" data-observation="${esc(o.id)}"><div class="creature-photo" style="--genre-color:${categoryColor(o.category)}">${o.photo?`<img alt="${esc(name)}" src="${photoUrl(o)}">`:'<div class="creature-empty">🌿</div>'}${avatarBadge(o)}${isOwnObservation(o)?`<button type="button" class="catalog-edit-shortcut" data-edit-observation="${esc(o.id)}" aria-label="${esc(name)}の記録を編集" title="編集">✎</button>`:''}</div><strong>${esc(name)}</strong></article>`;
+    // 検索中は該当のないジャンルを出さない。旧記録のジャンルは記録があるときだけ出す
+    const sections=SHARED.categories.map(c=>({c,list:items.filter(x=>x.category===c.code)})).filter(({c,list})=>list.length||(!q&&c.selectable));
+    const allCollapsed=sections.length&&sections.every(({c})=>bookCollapsed.has(c.code));
+    $('#book-sort-chips').innerHTML=[['newest','新しい順'],['name','あいうえお順'],['oldest','古い順']].map(([value,label])=>`<button type="button" class="filter-chip ${sort===value?'active':''}" data-book-sort="${value}">${label}</button>`).join('')+`<button type="button" class="filter-chip" data-book-collapse-all="${allCollapsed?'open':'close'}">${allCollapsed?'すべて開く':'すべて畳む'}</button>`;
+    $('#book-sort-chips').onclick=e=>{const sortButton=e.target.closest('[data-book-sort]');if(sortButton){bookSort=sortButton.dataset.bookSort;renderBook();return;}const all=e.target.closest('[data-book-collapse-all]');if(all){bookCollapsed=all.dataset.bookCollapseAll==='close'?new Set(SHARED.categories.map(c=>c.code)):new Set();saveBookCollapsed();renderBook();}};
+    $('#book-grid').innerHTML=(items.length?'':`<div class="empty-state">${q||activeShareOwners.size?'該当する観察記録はありません。':'観察を記録すると、ここに図鑑ができます。'}</div>`)+sections.map(({c,list})=>{const closed=bookCollapsed.has(c.code);return `<section class="book-section${list.length?'':' empty'}"><button type="button" class="book-section-header" data-book-toggle="${esc(c.code)}" aria-expanded="${!closed}"><span class="dot" style="background:${categoryColor(c.code)}"></span><strong>${esc(c.label)}</strong><small>${list.length}種</small><span class="book-section-toggle">${closed?'▸ 開く':'▾ 畳む'}</span></button>${closed?'':list.length?`<div class="book-section-grid">${list.map(card).join('')}</div>`:'<p class="book-section-empty">まだ記録がありません</p>'}</section>`;}).join('');
+    $('#book-grid').onclick=e=>{const toggle=e.target.closest('[data-book-toggle]');if(toggle){const code=toggle.dataset.bookToggle;bookCollapsed.has(code)?bookCollapsed.delete(code):bookCollapsed.add(code);saveBookCollapsed();renderBook();return;}const edit=e.target.closest('[data-edit-observation]');if(edit){const record=observations.find(o=>o.id===edit.dataset.editObservation);if(record&&isOwnObservation(record))openEditor(record);return;}const card=e.target.closest('[data-observation]');if(card)showObservation(card.dataset.observation);};}
   function renderAvatarState(){if(!profile)return;const own=communitySession?communityMembers.find(m=>m.accountId===communitySession.accountId):null;const image=own?.avatarDataUrl||profile.avatar;$('#avatar-button').innerHTML=image?`<img src="${image}" alt="プロフィールアイコン">`:'🌿';$('#avatar-sync-status').textContent=!communitySession?'ログイン後にアイコンを設定できます':own?.avatarDataUrl||profile.avatarUrl?'アイコンは保存されています':profile.avatar?'アイコンを保存しています':'アイコンは未設定です';$('#resend-avatar').hidden=!communitySession||!profile.avatar;}
-  function renderAccount(){if(!profile)return;$('#profile-name').value=profile.name||'';$('#profile-id').value=communitySession?.accountId||profile.id;$('#profile-login-id').value=profile.loginName||'';$('#profile-message').value=profile.message||'';$('#registered-date').textContent=`登録日時：${new Date(profile.registeredAt).toLocaleDateString('ja-JP')}`;renderAvatarState();renderGroups();}
+  function renderAccount(){renderStorageStatus();if(!profile)return;$('#profile-name').value=profile.name||'';$('#profile-id').value=communitySession?.accountId||profile.id;$('#profile-login-id').value=profile.loginName||'';$('#profile-message').value=profile.message||'';$('#registered-date').textContent=`登録日時：${new Date(profile.registeredAt).toLocaleDateString('ja-JP')}`;renderAvatarState();renderGroups();}
   function renderGroups(){const root=$('#tag-group-list');root.innerHTML=groups.length?groups.map(g=>`<div class="tag-group-row"><div><strong>${esc(g.name)}</strong><div class="tag-list">${g.tags.map(t=>`<span class="tag-badge" style="background:${safeColor(t.colorHex)}">${esc(t.name)}</span>`).join('')}</div></div><div><button class="danger-link" data-edit-group="${esc(g.id)}">編集</button> <button class="danger-link" data-delete-group="${esc(g.id)}">削除</button></div></div>`).join(''):'<p class="account-note">タググループはまだありません。</p>';}
   function safeColor(v){return /^#[\da-f]{6}$/i.test(v||'')?v:'#719b78';}
   function newId(){return crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random().toString(16).slice(2)}`;}
@@ -469,10 +756,90 @@
   function releaseEditorLocationMap(){if(editorLocationMap){editorLocationMap.remove();editorLocationMap=null;editorLocationMarker=null;}}
   function closeModal(){modalCleanup?.();modalCleanup=null;releaseEditorLocationMap();const root=$('#modal-root');root.innerHTML='';pendingPlace=null;editDraft=null;selectedPhoto=null;sourceImage=null;cropLoadVersion++;if(cropSourceUrl)URL.revokeObjectURL(cropSourceUrl);cropSourceUrl=null;cropChanged=false;editorPhotoItems=[];activePhotoIndex=0;editorSelectionVersion++;}
   function showModal(title,html,actions=''){modalCleanup?.();modalCleanup=null;releaseEditorLocationMap();const root=$('#modal-root');root.innerHTML=`<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-header"><h2>${title}</h2><button type="button" class="icon-button modal-close" id="modal-close" aria-label="閉じる">×</button></div>${html}${actions}</section></div>`;const preview=$('#photo-preview',root);if(preview){const frame=document.createElement('div');frame.className='photo-frame';preview.parentNode.insertBefore(frame,preview);frame.append(preview);}$('#modal-close').onclick=closeModal;return $('.modal',root);}
-  function handleGroupAction(e){const del=e.target.closest('[data-delete-group]')?.dataset.deleteGroup;const edit=e.target.closest('[data-edit-group]')?.dataset.editGroup;if(del){if(!confirm('このタググループを削除しますか？記録に付いたタグも削除されます。'))return;groups=groups.filter(g=>g.id!==del);delete activeTags[del];selectedFilterGroups.delete('tag:'+del);saveSelectedFilterGroups();observations=observations.map(o=>({...o,tags:(o.tags||[]).filter(t=>t.groupId!==del)}));Promise.all([dbSet('groups',groups),...observations.map(dbPutObservation)]).then(()=>{renderGroups();renderCustomFilters();renderMapPins();notify('タググループを削除しました');});}else if(edit)editGroup(groups.find(g=>g.id===edit));}
+  function handleGroupAction(e){const del=e.target.closest('[data-delete-group]')?.dataset.deleteGroup;const edit=e.target.closest('[data-edit-group]')?.dataset.editGroup;if(del){if(!confirm('このタググループを削除しますか？記録に付いたタグも削除されます。'))return;groups=groups.filter(g=>g.id!==del);if(!deletedGroupIds.includes(del))deletedGroupIds.push(del);delete activeTags[del];selectedFilterGroups.delete('tag:'+del);saveSelectedFilterGroups();observations=observations.map(o=>({...o,tags:(o.tags||[]).filter(t=>t.groupId!==del)}));Promise.all([dbSet('groups',groups),dbSet('deleted-groups',deletedGroupIds),...observations.map(dbPutObservation)]).then(()=>{renderGroups();renderCustomFilters();renderMapPins();notify('タググループを削除しました');});}else if(edit)editGroup(groups.find(g=>g.id===edit));}
   function editGroup(group){const isNew=!group,g=group||{id:newId(),name:'',tags:[]};const row=(tag={name:'',colorHex:'#6A994E'})=>`<div class="tag-editor-row"><input type="text" class="tag-name-input" maxlength="100" value="${esc(tag.name)}" placeholder="タグ名"><input type="color" class="tag-color-input" value="${safeColor(tag.colorHex)}" aria-label="タグ色"><button type="button" class="remove-tag-row" aria-label="タグを削除">×</button></div>`;const body=`<label class="form-field">グループ名<input id="group-name" value="${esc(g.name)}" maxlength="30"></label><div id="tag-editor-list">${g.tags.map(row).join('')}</div><button id="add-tag-row" class="secondary-button" type="button" style="margin-top:10px">＋ タグを追加</button><div class="modal-actions"><button class="secondary-full" id="group-cancel">キャンセル</button><button class="primary-button" id="group-save">保存</button></div>`;showModal(isNew?'タググループを作成':'タググループを編集',body);$('#group-cancel').onclick=closeModal;$('#add-tag-row').onclick=()=>$('#tag-editor-list').insertAdjacentHTML('beforeend',row());$('#tag-editor-list').onclick=e=>{if(e.target.closest('.remove-tag-row'))e.target.closest('.tag-editor-row').remove();};$('#group-save').onclick=async()=>{const name=$('#group-name').value.trim();if(!name)return notify('グループ名を入力してください');if(groups.some(x=>x.id!==g.id&&x.name===name))return notify('同じ名前のグループがあります');const tags=$$('#tag-editor-list .tag-editor-row').map(el=>({name:el.querySelector('.tag-name-input').value.trim(),colorHex:safeColor(el.querySelector('.tag-color-input').value)})).filter(t=>t.name);if(new Set(tags.map(t=>t.name)).size!==tags.length)return notify('同じ名前のタグがあります');if(!isNew){const keep=new Set(tags.map(t=>t.name));observations=observations.map(o=>({...o,tags:(o.tags||[]).filter(t=>t.groupId!==g.id||keep.has(t.name))}));await Promise.all(observations.map(dbPutObservation));}groups=isNew?[...groups,{...g,name,tags}]:groups.map(x=>x.id===g.id?{...g,name,tags}:x);await dbSet('groups',groups);if(isNew){selectedFilterGroups.add('tag:'+g.id);saveSelectedFilterGroups();}closeModal();renderGroups();renderCustomFilters();renderMapPins();notify('タググループを保存しました');};}
   function seasonColor(date){return seasonFor(date).color;}
-  function openEditor(existing){currentObservation=existing||null;selectedPhoto=null;sourceImage=null;cropChanged=false;editorPhotoItems=existing?observationPhotos(existing).map(blob=>({blob,isNew:false})):[];activePhotoIndex=0;editDraft=existing?{...existing}:{};const body=`<div class="form-field"><span>写真</span><div class="button-row"><button id="choose-photo" class="secondary-button">写真を追加</button><button id="take-photo" class="secondary-button">カメラで撮る</button></div><input id="photo-input" type="file" accept="image/*" multiple hidden><input id="camera-input" type="file" accept="image/*" capture="environment" hidden></div><div id="editor-photo-list" class="editor-photo-list"></div><p class="account-note">最大4枚。1枚目を地図と図鑑に表示します。</p><button id="remove-editor-photo" class="secondary-button" type="button">選択した写真を外す</button><img id="photo-preview" class="photo-preview" alt="写真プレビュー" hidden><div id="crop-controls" class="crop-controls" hidden><label>拡大<input id="crop-zoom" type="range" min="1" max="2.8" step=".05" value="1"></label><label>横位置<input id="crop-x" type="range" min="0" max="100" value="50"></label><label>縦位置<input id="crop-y" type="range" min="0" max="100" value="50"></label></div><p class="account-note">位置の調整範囲がない場合は、拡大すると横・縦に動かせます。</p><label class="form-field">生きものの名前<input id="obs-name" value="${esc(existing?.name||'')}" placeholder="例：アオサギ"></label><div class="taxonomy-row"><button id="taxonomy-search" class="secondary-button">GBIFで分類を検索</button><span id="taxonomy-status" class="account-note"></span></div><div id="taxonomy-results" class="taxonomy-results"></div><label class="form-field">種（和名）<input id="obs-species" value="${esc(existing?.species||'')}" placeholder="アオサギ"></label><label class="form-field">種の学名<input id="obs-scientific" value="${esc(existing?.scientificName||'')}"></label><label class="form-field">種との関係<select id="obs-relation"><option value="">なし</option>${SPECIES_RELATIONS.map(x=>`<option value="${esc(x.code)}" ${existing?.speciesRelation===x.code?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label><div class="form-grid"><label class="form-field">属<input id="obs-genus" value="${esc(existing?.genus||'')}"></label><label class="form-field">科<input id="obs-family" value="${esc(existing?.family||'')}"></label><label class="form-field">目<input id="obs-order" value="${esc(existing?.order||'')}"></label><label class="form-field">ジャンル（必須）<select id="obs-category" required><option value="" disabled ${existing?.category?'':'selected'}>ジャンルを選んでください（必須）</option>${(existing&&!CATEGORIES.includes(categoryLabel(existing.category))?[categoryLabel(existing.category),...CATEGORIES]:CATEGORIES).map(c=>`<option ${categoryLabel(existing?.category)===c&&existing?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div><label class="form-field">撮影日時<input id="obs-date" type="datetime-local" value="${toLocalInput(existing?.date||Date.now())}"></label><label class="form-field">場所のメモ<input id="obs-place" value="${esc(existing?.place||'')}" placeholder="例：近所の公園"></label><button id="gps-button" class="secondary-button">現在地を使う</button><button id="pick-location" class="secondary-button">地図で場所を選ぶ</button><p id="location-status" class="account-note">${existing?coordinateLabel(existing):'写真の位置情報がない場合は、地図で指定できます。'}</p><label class="form-field privacy-choice"><input id="location-private" type="checkbox" ${existing?.locationPrivate?'checked':''}> 場所の詳細を非公開にする</label><label id="prefecture-field" class="form-field" ${existing?.locationPrivate?'':'hidden'}>表示する都道府県（必須）<select id="obs-prefecture"><option value="">選んでください</option>${PREFECTURE_CAPITALS.map(([name])=>`<option value="${name}" ${existing?.prefecture===name?'selected':''}>${name}</option>`).join('')}</select><small>地図と共有先には県庁所在地を表示し、正確な座標と場所メモは共有しません。</small></label><div id="editor-map" class="location-map" aria-label="観察場所を選ぶ地図"></div><p id="editor-map-status" class="account-note">地図をタップして観察場所を選べます。</p><label class="form-field">ひとことコメント<textarea id="obs-comment" rows="2">${esc(existing?.comment||'')}</textarea></label><div id="custom-tag-fields"></div><div class="modal-actions"><button id="editor-cancel" class="secondary-full">キャンセル</button><button id="editor-save" class="primary-button">${existing?'変更を保存':'記録を保存'}</button></div>`;const modal=showModal(existing?'観察記録を編集':'観察を記録',body);if(existing?.photo){const img=$('#photo-preview');img.src=photoUrl(existing);img.hidden=false;$('#crop-controls').hidden=false;}else if(sourceImage){const img=$('#photo-preview');img.src=sourceImage.src;img.hidden=false;$('#crop-controls').hidden=false;}renderEditorTags(existing);$('#editor-cancel').onclick=closeModal;$('#choose-photo').onclick=()=>$('#photo-input').click();$('#take-photo').onclick=()=>$('#camera-input').click();$('#photo-input').onchange=previewPhoto;$('#camera-input').onchange=previewPhoto;$('#crop-controls').oninput=updateCropPreview;$('#crop-controls').onchange=updateCropPreview;$('#gps-button').onclick=useCurrentLocation;$('#pick-location').onclick=pickLocation;$('#editor-save').onclick=saveObservation;$('#taxonomy-search').onclick=searchTaxonomy;$('#location-private').onchange=()=>{$('#prefecture-field').hidden=!$('#location-private').checked;};initEditorLocationMap(existing);$('#remove-editor-photo').onclick=removeEditorPhoto;renderEditorPhotoList();if(editorPhotoItems[0]?.blob)selectEditorPhoto(0);return modal;}
+  // ---- 端末に保存した記録を、ブラウザが消さないように頼む ----
+  // 共有していない記録はブラウザの中にしかない。空き容量が少ないときや、しばらく開かないとき（iPhone の Safari など）に消されることがある
+  let storagePersisted=null,storagePersistAsked=false;
+  const hasLocalOnlyRecords=()=>observations.some(o=>isOwnObservation(o)&&!o.isShared);
+  const isAppleMobile=()=>/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const isInstalledApp=()=>window.matchMedia?.('(display-mode: standalone)').matches||navigator.standalone===true;
+  async function requestPersistentStorage(){
+    try{
+      if(!navigator.storage?.persisted)storagePersisted=null;
+      else{storagePersisted=await navigator.storage.persisted();if(!storagePersisted&&!storagePersistAsked&&hasLocalOnlyRecords()&&navigator.storage.persist){storagePersistAsked=true;storagePersisted=await navigator.storage.persist();}}
+    }catch{storagePersisted=null;}
+    renderStorageStatus();
+  }
+  function renderStorageStatus(){
+    const el=$('#storage-status');if(!el)return;
+    const warn=storagePersisted!==true&&hasLocalOnlyRecords()&&!(isAppleMobile()&&isInstalledApp());
+    el.hidden=!warn;if(!warn)return;
+    el.textContent=isAppleMobile()?'iPhone・iPad の Safari は、しばらくこのサイトを開かないと、保存した記録を消すことがあります。共有ボタンから「ホーム画面に追加」して使うか、ときどき「書き出す」でバックアップしてください。':'このブラウザは、空き容量が少ないときなどに、保存した記録を消すことがあります。ときどき「書き出す」でバックアップしてください。';
+  }
+  // ---- インスタント投稿：写真の位置情報と撮影日時だけで、自分の記録としてすぐ保存する（共有はできない） ----
+  // ブラウザのカメラは画質が落ちることがあるので、端末に保存してある写真からも投稿できるようにする
+  const INSTANT_SHARE_MESSAGE='インスタント投稿は共有できません。「編集」で名前とジャンルを入力して保存すると、共有できるようになります。';
+  const INSTANT_MAX_FILES=10;
+  function openRecordMenu(){
+    showModal('観察を記録',`<p class="account-note">インスタント投稿は、写真の位置情報と撮影日時だけで、自分の地図にすぐ保存します。名前やジャンルは、あとから「編集」で入力できます。インスタント投稿のままでは共有できません。</p><div class="record-menu"><button type="button" id="instant-library" class="primary-button">インスタント投稿（端末の写真から）</button><button type="button" id="instant-camera" class="secondary-button">インスタント投稿（カメラで撮る）</button><button type="button" id="record-detail" class="secondary-button">詳しく記録する</button></div><p class="account-note record-menu-note">端末の写真からは、一度に${INSTANT_MAX_FILES}枚まで選べます。1枚ごとに1件の記録になります。</p><input id="instant-library-input" type="file" accept="image/*" multiple hidden><input id="instant-camera-input" type="file" accept="image/*" capture="environment" hidden><div id="instant-status" class="instant-status" role="status" aria-live="polite"></div>`);
+    $('#instant-library').onclick=()=>$('#instant-library-input').click();
+    $('#instant-camera').onclick=()=>$('#instant-camera-input').click();
+    $('#record-detail').onclick=()=>openEditor();
+    $('#instant-library-input').onchange=e=>{const files=[...(e.target.files||[])];e.target.value='';if(files.length)instantPost(files,'library');};
+    $('#instant-camera-input').onchange=e=>{const files=[...(e.target.files||[])];e.target.value='';if(files.length)instantPost(files,'camera');};
+  }
+  function currentPosition(){return new Promise((resolve,reject)=>{if(!navigator.geolocation)return reject(new Error('このブラウザでは位置情報を利用できません。'));navigator.geolocation.getCurrentPosition(p=>resolve({lat:p.coords.latitude,lng:p.coords.longitude}),err=>reject(new Error(err.code===1?'位置情報の利用が許可されていません。':'現在地を取得できませんでした。')),{enableHighAccuracy:true,timeout:12000});});}
+  function setRecordMenuBusy(busy,text,source='library'){for(const id of ['instant-library','instant-camera','record-detail']){const b=$('#'+id);if(b)b.disabled=busy;}const b=$(source==='camera'?'#instant-camera':'#instant-library');if(b)setButtonLoading(b,busy,'保存しています…');const status=$('#instant-status');if(status&&text!=null)status.innerHTML=text;}
+  async function saveInstantRecords(items){
+    const saved=[];
+    for(const item of items){
+      const photo=await photoWithoutExif(item.file);
+      const record={id:newId(),name:'',photo,photos:[photo],date:item.date,lat:item.lat,lng:item.lng,locationPrivate:false,prefecture:'',place:'',comment:'',category:'',species:'',scientificName:'',speciesRelation:relationCode(''),genus:'',family:'',order:'',mapId:'japan',tags:[],localAccountId:communitySession.accountId,postedAt:Date.now(),instant:true};
+      await dbPutObservation(record);observations.push(record);saved.push(record);
+    }
+    requestPersistentStorage();
+    return saved;
+  }
+  function finishInstant(saved){
+    if(!saved.length)return;
+    closeModal();renderBuiltInFilters();renderMapPins();renderBook();switchView('map-view');
+    const last=saved[saved.length-1];
+    if(observations.filter(mapMatches).some(o=>o.id===last.id))requestAnimationFrame(()=>selectMapRecord(last.id,{pan:'focus'}));
+    notify('インスタント投稿で'+saved.length+'件保存しました。名前やジャンルは「編集」で入力できます');
+  }
+  async function instantPost(files,source){
+    if(!communitySession)return notify('記録するにはログインしてください');
+    if(files.length>INSTANT_MAX_FILES)return notify('一度に選べる写真は'+INSTANT_MAX_FILES+'枚までです');
+    setRecordMenuBusy(true,'',source);
+    try{
+      const items=await Promise.all(files.map(async file=>{const meta=await readExif(file);return{file,lat:meta.lat,lng:meta.lng,date:meta.date||(source==='camera'?Date.now():file.lastModified||Date.now())};}));
+      const located=items.filter(item=>item.lat!=null&&item.lng!=null),missing=items.filter(item=>!(item.lat!=null&&item.lng!=null));
+      // カメラで撮った写真は位置情報が付かないことが多いので、その場の現在地を使う
+      if(missing.length&&source==='camera'){
+        try{const here=await currentPosition();missing.forEach(item=>{item.lat=here.lat;item.lng=here.lng;});located.push(...missing.splice(0));}
+        catch(error){setRecordMenuBusy(false,null,source);return askInstantLocation(missing,[],error.message);}
+      }
+      const saved=await saveInstantRecords(located);
+      if(missing.length){setRecordMenuBusy(false,null,source);return askInstantLocation(missing,saved);}
+      finishInstant(saved);
+    }catch(error){console.error(error);setRecordMenuBusy(false,'',source);notify(error.message||'保存できませんでした');}
+  }
+  // 位置情報のない写真：現在地で保存するか、詳しく記録する画面で地図から場所を選んでもらう
+  function askInstantLocation(missing,saved,reason=''){
+    const status=$('#instant-status');if(!status)return finishInstant(saved);
+    const one=missing.length===1;
+    status.innerHTML=`<p><strong>${saved.length?saved.length+'件を保存しました。':''}位置情報のない写真が${missing.length}枚あります。</strong><br>${reason?esc(reason)+'<br>':''}写真を撮った場所の近くにいるなら、現在地で保存できます。${one?'別の場所なら、詳しく記録する画面で地図から場所を選んでください。':'別の場所の写真は、1枚ずつ「詳しく記録する」から記録してください。'}</p><div class="button-row"><button type="button" id="instant-use-here" class="primary-button">現在地で保存</button>${one?'<button type="button" id="instant-open-editor" class="secondary-button">地図で場所を選ぶ</button>':''}<button type="button" id="instant-skip" class="secondary-button">${saved.length?'保存した分だけにする':'やめる'}</button></div>`;
+    $('#instant-use-here').onclick=async()=>{
+      const button=$('#instant-use-here');setButtonLoading(button,true,'現在地を取得しています…');
+      try{const here=await currentPosition();missing.forEach(item=>{item.lat=here.lat;item.lng=here.lng;});finishInstant([...saved,...await saveInstantRecords(missing)]);}
+      catch(error){setButtonLoading(button,false);notify(error.message||'保存できませんでした');}
+    };
+    if(one)$('#instant-open-editor').onclick=()=>{const file=missing[0].file;if(saved.length){renderBuiltInFilters();renderMapPins();renderBook();}openEditor();previewPhoto({target:{files:[file],value:''}});};
+    $('#instant-skip').onclick=()=>saved.length?finishInstant(saved):closeModal();
+  }
+  function openEditor(existing){currentObservation=existing||null;selectedPhoto=null;sourceImage=null;cropChanged=false;editorPhotoItems=existing?observationPhotos(existing).map(blob=>({blob,isNew:false})):[];activePhotoIndex=0;editDraft=existing?{...existing}:{};const body=`<div class="form-field"><span>写真</span><div class="button-row"><button id="choose-photo" class="secondary-button">写真を追加</button><button id="take-photo" class="secondary-button">カメラで撮る</button></div><input id="photo-input" type="file" accept="image/*" multiple hidden><input id="camera-input" type="file" accept="image/*" capture="environment" hidden></div><div id="editor-photo-list" class="editor-photo-list"></div><p class="account-note">最大4枚。1枚目を地図と図鑑に表示します。</p><button id="remove-editor-photo" class="secondary-button" type="button">選択した写真を外す</button><img id="photo-preview" class="photo-preview" alt="写真プレビュー" hidden><div id="crop-controls" class="crop-controls" hidden><label>拡大<input id="crop-zoom" type="range" min="1" max="2.8" step=".05" value="1"></label><label>横位置<input id="crop-x" type="range" min="0" max="100" value="50"></label><label>縦位置<input id="crop-y" type="range" min="0" max="100" value="50"></label></div><p class="account-note">位置の調整範囲がない場合は、拡大すると横・縦に動かせます。</p><label class="form-field">生きものの名前<input id="obs-name" value="${esc(existing?.name||'')}" placeholder="例：アオサギ"></label><div class="taxonomy-row"><button id="taxonomy-search" class="secondary-button">GBIFで分類を検索</button><span id="taxonomy-status" class="account-note"></span></div><div id="taxonomy-results" class="taxonomy-results"></div><label class="form-field">種（和名）<input id="obs-species" value="${esc(existing?.species||'')}" placeholder="アオサギ"></label><label class="form-field">種の学名<input id="obs-scientific" value="${esc(existing?.scientificName||'')}"></label><label class="form-field">種との関係<select id="obs-relation"><option value="">なし</option>${SPECIES_RELATIONS.map(x=>`<option value="${esc(x.code)}" ${existing?.speciesRelation===x.code?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label><div class="form-grid"><label class="form-field">属<input id="obs-genus" value="${esc(existing?.genus||'')}"></label><label class="form-field">科<input id="obs-family" value="${esc(existing?.family||'')}"></label><label class="form-field">目<input id="obs-order" value="${esc(existing?.order||'')}"></label><label class="form-field">ジャンル（必須）<select id="obs-category" required><option value="" disabled ${existing?.category?'':'selected'}>ジャンルを選んでください（必須）</option>${(existing?.category&&!CATEGORIES.includes(categoryLabel(existing.category))?[categoryLabel(existing.category),...CATEGORIES]:CATEGORIES).map(c=>`<option ${existing?.category&&categoryLabel(existing.category)===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div><label class="form-field">撮影日時<input id="obs-date" type="datetime-local" value="${toLocalInput(existing?.date||Date.now())}"></label><label class="form-field">場所のメモ<input id="obs-place" value="${esc(existing?.place||'')}" placeholder="例：近所の公園"></label><button id="gps-button" class="secondary-button">現在地を使う</button><button id="pick-location" class="secondary-button">地図で場所を選ぶ</button><p id="location-status" class="account-note">${existing?coordinateLabel(existing):'写真の位置情報がない場合は、地図で指定できます。'}</p><label class="form-field privacy-choice"><input id="location-private" type="checkbox" ${existing?.locationPrivate?'checked':''}> 場所の詳細を非公開にする</label><label id="prefecture-field" class="form-field" ${existing?.locationPrivate?'':'hidden'}>表示する都道府県（必須）<select id="obs-prefecture"><option value="">選んでください</option>${PREFECTURE_CAPITALS.map(([name])=>`<option value="${name}" ${existing?.prefecture===name?'selected':''}>${name}</option>`).join('')}</select><small>地図と共有先には県庁所在地を表示し、正確な座標と場所メモは共有しません。</small></label><div id="editor-map" class="location-map" aria-label="観察場所を選ぶ地図"></div><p id="editor-map-status" class="account-note">地図をタップして観察場所を選べます。</p><label class="form-field">ひとことコメント<textarea id="obs-comment" rows="2">${esc(existing?.comment||'')}</textarea></label><div id="custom-tag-fields"></div><div class="modal-actions"><button id="editor-cancel" class="secondary-full">キャンセル</button><button id="editor-save" class="primary-button">${existing?'変更を保存':'記録を保存'}</button></div>`;const modal=showModal(existing?'観察記録を編集':'観察を記録',body);if(existing?.photo){const img=$('#photo-preview');img.src=photoUrl(existing);img.hidden=false;$('#crop-controls').hidden=false;}else if(sourceImage){const img=$('#photo-preview');img.src=sourceImage.src;img.hidden=false;$('#crop-controls').hidden=false;}renderEditorTags(existing);$('#editor-cancel').onclick=closeModal;$('#choose-photo').onclick=()=>$('#photo-input').click();$('#take-photo').onclick=()=>$('#camera-input').click();$('#photo-input').onchange=previewPhoto;$('#camera-input').onchange=previewPhoto;$('#crop-controls').oninput=updateCropPreview;$('#crop-controls').onchange=updateCropPreview;$('#gps-button').onclick=useCurrentLocation;$('#pick-location').onclick=pickLocation;$('#editor-save').onclick=saveObservation;$('#taxonomy-search').onclick=searchTaxonomy;$('#location-private').onchange=()=>{$('#prefecture-field').hidden=!$('#location-private').checked;};initEditorLocationMap(existing);$('#remove-editor-photo').onclick=removeEditorPhoto;renderEditorPhotoList();if(editorPhotoItems[0]?.blob)selectEditorPhoto(0);return modal;}
   function toLocalInput(value){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;}
   function renderEditorTags(existing){const root=$('#custom-tag-fields');root.innerHTML=groups.map(g=>{const selected=new Set((existing?.tags||[]).filter(t=>t.groupId===g.id).map(t=>t.name));return `<fieldset class="tag-fieldset"><legend>${esc(g.name)}</legend><div class="tag-list">${g.tags.map(t=>`<label class="tag-choice"><input type="checkbox" data-group="${esc(g.id)}" value="${esc(t.name)}" ${selected.has(t.name)?'checked':''}><span class="tag-badge" style="background:${safeColor(t.colorHex)}">${esc(t.name)}</span></label>`).join('')}</div></fieldset>`;}).join('');}
   let selectedPhoto=null,sourceImage=null,cropSourceUrl=null,cropLoadVersion=0,cropChanged=false;
@@ -581,7 +948,7 @@
   function setEditorLocation(lat,lng,label){const valid=coordinatePoint(lat,lng);if(!valid){notify('位置情報が正しくありません。地図から場所を選んでください。');return;}({lat,lng}=valid);pendingPlace=valid;const status=$('#location-status');if(status)status.textContent=`${label}：${lat.toFixed(5)}, ${lng.toFixed(5)}`;if(editorLocationMap){const point=[lat,lng];editorLocationMap.setView(point,12);if(editorLocationMarker)editorLocationMarker.setLatLng(point);else editorLocationMarker=L.marker(point,{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}}
   function initEditorLocationMap(existing){const el=$('#editor-map');if(!el||typeof L==='undefined')return;requestAnimationFrame(()=>{if(!el.isConnected)return;const selected=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(existing?recordPoint(existing):null);editorLocationMap=L.map(el,{zoomControl:true,scrollWheelZoom:false,tap:true}).setView(selected?[selected.lat,selected.lng]:[36.2,138.25],selected?12:5);const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(editorLocationMap);tiles.on('tileerror',()=>{const status=$('#editor-map-status');if(status)status.textContent='地図を読み込めませんでした。通信環境を確認して再度お試しください。';});if(selected){editorLocationMarker=L.marker([selected.lat,selected.lng],{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}editorLocationMap.on('click',event=>setEditorLocation(event.latlng.lat,event.latlng.lng,'地図で場所を設定しました'));requestAnimationFrame(()=>editorLocationMap?.invalidateSize());});}
   function pickLocation(){const el=$('#editor-map');if(!el)return;el.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>editorLocationMap?.invalidateSize(),250);}
-  async function saveObservation(){const name=$('#obs-name').value.trim();if(!name)return notify('生きものの名前を入力してください');if(!CATEGORIES.includes($('#obs-category').value))return notify('ジャンルを選択してください');const coords=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(currentObservation?recordPoint(currentObservation):null);if(!coords){notify('現在地を使うか、地図で観察場所を選んでください');return;}try{const photos=await prepareEditorPhotos(),photo=photos[0];const tags=$$('#custom-tag-fields input:checked').map(x=>({groupId:x.dataset.group,name:x.value}));const locationPrivate=$('#location-private').checked,prefecture=$('#obs-prefecture').value;if(locationPrivate&&!prefecture)return requirePrefecture();const record={...(currentObservation||{}),id:currentObservation?.id||newId(),name,photo,photos,date:new Date($('#obs-date').value).getTime(),lat:coords.lat,lng:coords.lng,locationPrivate,prefecture:locationPrivate?prefecture:'',place:$('#obs-place').value.trim(),comment:$('#obs-comment').value.trim(),category:$('#obs-category').value,species:$('#obs-species').value.trim(),scientificName:$('#obs-scientific').value.trim(),speciesRelation:relationCode($('#obs-relation').value),genus:$('#obs-genus').value.trim(),family:$('#obs-family').value.trim(),order:$('#obs-order').value.trim(),mapId:'japan',tags,localAccountId:communitySession.accountId,postedAt:currentObservation?.postedAt||currentObservation?.date||Date.now()};if(record.isShared||record.owner?.accountId===communitySession?.accountId){if(!communitySession)throw new Error('共有中の記録を編集するにはログインしてください。');await uploadObservation(record,true);}await dbPutObservation(record);const ix=observations.findIndex(o=>o.id===record.id);if(ix>=0)observations[ix]=record;else observations.push(record);selectedPhoto=null;sourceImage=null;closeModal();renderBuiltInFilters();renderMapPins();renderBook();notify('観察記録を保存しました');}catch(err){console.error(err);notify(err.message||'保存できませんでした。写真サイズを小さくしてお試しください。');}}
+  async function saveObservation(){const name=$('#obs-name').value.trim();if(!name)return notify('生きものの名前を入力してください');if(!CATEGORIES.includes($('#obs-category').value))return notify('ジャンルを選択してください');const coords=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(currentObservation?recordPoint(currentObservation):null);if(!coords){notify('現在地を使うか、地図で観察場所を選んでください');return;}try{const photos=await prepareEditorPhotos(),photo=photos[0];const tags=$$('#custom-tag-fields input:checked').map(x=>({groupId:x.dataset.group,name:x.value}));const locationPrivate=$('#location-private').checked,prefecture=$('#obs-prefecture').value;if(locationPrivate&&!prefecture)return requirePrefecture();const record={...(currentObservation||{}),id:currentObservation?.id||newId(),name,photo,photos,date:new Date($('#obs-date').value).getTime(),lat:coords.lat,lng:coords.lng,locationPrivate,prefecture:locationPrivate?prefecture:'',place:$('#obs-place').value.trim(),comment:$('#obs-comment').value.trim(),category:$('#obs-category').value,species:$('#obs-species').value.trim(),scientificName:$('#obs-scientific').value.trim(),speciesRelation:relationCode($('#obs-relation').value),genus:$('#obs-genus').value.trim(),family:$('#obs-family').value.trim(),order:$('#obs-order').value.trim(),mapId:'japan',tags,localAccountId:communitySession.accountId,postedAt:currentObservation?.postedAt||currentObservation?.date||Date.now(),instant:false};if(record.isShared||record.owner?.accountId===communitySession?.accountId){if(!communitySession)throw new Error('共有中の記録を編集するにはログインしてください。');await uploadObservation(record,true);}await dbPutObservation(record);const ix=observations.findIndex(o=>o.id===record.id);if(ix>=0)observations[ix]=record;else observations.push(record);selectedPhoto=null;sourceImage=null;closeModal();renderBuiltInFilters();renderMapPins();renderBook();notify('観察記録を保存しました');requestPersistentStorage();}catch(err){console.error(err);notify(err.message||'保存できませんでした。写真サイズを小さくしてお試しください。');}}
   function requirePrefecture(){const field=$('#obs-prefecture');field.focus();field.scrollIntoView({behavior:'smooth',block:'center'});notify('保存するには都道府県を選んでください');}
   function serverObservation(o,shared){const tagValues={};for(const t of o.tags||[])(tagValues[t.groupId]??=[]).push(t.name);const point=mapPoint(o);if(!point)throw new Error('位置情報がありません。記録を編集して場所を指定してください。');return{id:o.id,name:o.name,photoCount:observationPhotos(o).length,dateMillis:o.date,latitude:point.lat,longitude:point.lng,place:o.locationPrivate?'':o.place||'',locationPrivate:!!o.locationPrivate,prefecture:o.locationPrivate?o.prefecture||'':'',comment:o.comment||'',category:o.category||'その他',species:o.species||'',speciesScientificName:o.scientificName||'',speciesRelation:relationCode(o.speciesRelation),genus:o.genus||'',family:o.family||'',order:o.order||'',tags:(o.tags||[]).map(t=>t.name),tagValues,shared};}
   function photoWithoutExif(blob){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(blob),image=new Image();image.onload=()=>{const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);URL.revokeObjectURL(url);canvas.toBlob(result=>result?resolve(result):reject(new Error('写真を処理できませんでした')),'image/jpeg',.85);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('写真を読み込めませんでした'));};image.src=url;});}
@@ -598,7 +965,7 @@
   function openBulkShare(){
     if(!communitySession?.communityMember)return notify('まとめて共有するにはコミュニティへの参加が必要です');
     const accountId=communitySession.accountId,selected=new Set();
-    const eligible=()=>observations.filter(o=>!o.isShared&&isOwnObservation(o)&&(!o.owner?.accountId||o.owner.accountId===accountId))
+    const eligible=()=>observations.filter(o=>!o.isShared&&!o.instant&&isOwnObservation(o)&&(!o.owner?.accountId||o.owner.accountId===accountId))
       .sort((a,b)=>guidePostedAt(b)-guidePostedAt(a));
     let busy=false;
     showModal('まとめて共有','<p>未共有の自分の投稿を選んでください。写真・撮影日時・場所・タグ・コメントを公開します。</p><div class="bulk-share-tools"><span id="bulk-share-count">0件選択</span><button type="button" id="bulk-share-all" class="quiet-button">すべて選択</button><button type="button" id="bulk-share-clear" class="quiet-button">解除</button></div><div id="bulk-share-list" class="bulk-share-list"></div><p id="bulk-share-status" role="status" class="account-note"></p><div class="modal-actions"><button type="button" id="bulk-share-cancel" class="secondary-full">キャンセル</button><button type="button" id="bulk-share-confirm" class="primary-button">選択した投稿を共有</button></div>');
@@ -651,6 +1018,7 @@
     if(!communitySession?.communityMember)return notify('共有するにはコミュニティへの参加が必要です');
     const o=observations.find(x=>x.id===id);if(!o)return;
     const share=!o.isShared;
+    if(share&&o.instant)return notify(INSTANT_SHARE_MESSAGE);
     if(!share&&!confirm('「'+o.name+'」の共有を停止しますか？'))return;
     const perform=async()=>{
       const button=$('#share-preview-confirm');setButtonLoading(button,true,share?'共有しています…':'停止しています…');
@@ -699,7 +1067,9 @@
     $('#modal-root .modal-actions')?.before(link);
   }
   function attachRelatedObservations(o){
-    const title=record=>(record.name||record.species||record.scientificName||'').trim();
+    // カレンダーと同じまとめ方（種（和名）→名前、ひらがなとカタカナは同じ）。名前のない記録（インスタント投稿など）は、ほかの記録とまとめない
+    const title=record=>normalizeCreatureName(bookLabel(record));
+    if(!title(o))return;
     const related=observations.filter(record=>title(record)===title(o)).sort(guideOrder);
     const summary=document.createElement('section');
     summary.className='species-summary';
@@ -715,7 +1085,7 @@
     section.onclick=event=>{const edit=event.target.closest('[data-edit-related]');if(edit){const record=observations.find(item=>item.id===edit.dataset.editRelated);if(record&&isOwnObservation(record))openEditor(record);return;}const button=event.target.closest('[data-related-post]');if(button&&button.dataset.relatedPost!==o.id)showObservation(button.dataset.relatedPost);};
     $('.related-post[aria-pressed=true]',section)?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
-  function showObservation(id){const o=observations.find(x=>x.id===id);if(!o)return;const body=`<div class="detail-photo" style="--genre-color:${categoryColor(o.category)}"><img class="photo-preview" src="${photoUrl(o)}" alt="${esc(o.name)}">${avatarBadge(o)}</div><h3 style="color:#d9d917;margin:13px 0 4px">${esc(o.name)}</h3><p>${esc(o.category)} · ${esc(seasonFor(o.date).name)} · ${esc(localDateTime(o.date))}</p><p>${o.locationPrivate?`場所の詳細は非公開です（${esc(o.prefecture)}の県庁所在地）`:esc(o.place||'場所のメモなし')}<br>${coordinateLabel(o)}</p>${o.species?`<p>種：${esc(o.species)}${relationLabel(o.speciesRelation)?`（${esc(relationLabel(o.speciesRelation))}）`:''}</p>`:relationLabel(o.speciesRelation)?`<p>種との関係：${esc(relationLabel(o.speciesRelation))}</p>`:''}${o.scientificName?`<p>学名：<i>${esc(o.scientificName)}</i></p>`:''}${o.genus?`<p>属：${esc(o.genus)}　科：${esc(o.family)}　目：${esc(o.order)}</p>`:''}${o.comment?`<p>${esc(o.comment)}</p>`:''}${o.isShared&&o.owner?.accountId?`<p>共有者：${esc(ownerFor(o)?.displayName||o.owner.displayName||o.owner.loginName||o.owner.accountId)}</p>`:''}${(o.tags||[]).map(t=>{const g=groups.find(x=>x.id===t.groupId),tag=g?.tags.find(x=>x.name===t.name);return `<span class="tag-badge" style="background:${safeColor(tag?.colorHex)}">${esc(t.name)}</span>`}).join('')}<div class="modal-actions detail-actions"><button id="detail-share" class="secondary-full">${o.isShared?'共有を停止':'コミュニティに共有'}</button><button id="detail-edit" class="secondary-full">編集</button><button id="detail-delete" class="secondary-full" style="color:#ff9b9b">削除</button></div>`;showModal('観察記録',body);$('.modal').dataset.observationId=id;renderDetailPhotos(o);decorateObservationDetail(o);attachObservationLikes(o);attachObservationComments(o);const isOther=o.owner?.accountId&&communitySession?.accountId!==o.owner.accountId;$('.detail-actions').hidden=!!isOther;$('#detail-share').hidden=!!isOther;$('#detail-edit').hidden=!!isOther;$('#detail-delete').hidden=!!isOther;$('#detail-share').onclick=()=>toggleObservationSharing(o.id);$('#detail-edit').onclick=()=>{if(isOther)return notify('他のメンバーの記録は編集できません');closeModal();openEditor(o);};$('#detail-delete').onclick=async()=>{if(isOther)return notify('他のメンバーの記録は削除できません');if(!confirm(o.owner?.accountId===communitySession?.accountId?'この記録をサーバーと端末から削除しますか？':'この観察記録を削除しますか？'))return;try{if(o.owner?.accountId===communitySession?.accountId)await serverRequest(`/api/v1/observations/${encodeURIComponent(o.id)}`,{method:'DELETE'});await dbDeleteObservation(o.id);observations=observations.filter(x=>x.id!==o.id);closeModal();renderBook();renderMapPins();notify('記録を削除しました');}catch(e){notify(e.message||'削除できませんでした');}};}
+  function showObservation(id){const o=observations.find(x=>x.id===id);if(!o)return;const body=`<div class="detail-photo" style="--genre-color:${categoryColor(o.category)}"><img class="photo-preview" src="${photoUrl(o)}" alt="${esc(mapRecordName(o))}">${avatarBadge(o)}</div><h3 style="color:#d9d917;margin:13px 0 4px">${esc(mapRecordName(o))}</h3>${o.instant?'<p class="instant-note">インスタント投稿です。共有するには「編集」で名前とジャンルを入力して保存してください。</p>':''}<p>${esc(o.category||'ジャンル未入力')} · ${esc(seasonFor(o.date).name)}<br>撮影：${esc(localDateTime(o.date))}${Number(o.postedAt)>0?`<br>投稿：${esc(localDateTime(o.postedAt))}`:''}</p><p>${o.locationPrivate?`場所の詳細は非公開です（${esc(o.prefecture)}の県庁所在地）`:esc(o.place||'場所のメモなし')}<br>${coordinateLabel(o)}</p>${o.species?`<p>種：${esc(o.species)}${relationLabel(o.speciesRelation)?`（${esc(relationLabel(o.speciesRelation))}）`:''}</p>`:relationLabel(o.speciesRelation)?`<p>種との関係：${esc(relationLabel(o.speciesRelation))}</p>`:''}${o.scientificName?`<p>学名：<i>${esc(o.scientificName)}</i></p>`:''}${o.genus?`<p>属：${esc(o.genus)}　科：${esc(o.family)}　目：${esc(o.order)}</p>`:''}${o.comment?`<p>${esc(o.comment)}</p>`:''}${o.isShared&&o.owner?.accountId?`<p>共有者：${esc(ownerFor(o)?.displayName||o.owner.displayName||o.owner.loginName||o.owner.accountId)}</p>`:''}${(o.tags||[]).map(t=>{const g=groupForTag(o,t.groupId),tag=g?.tags.find(x=>x.name===t.name);return `<span class="tag-badge" style="background:${safeColor(tag?.colorHex)}">${esc(t.name)}</span>`}).join('')}<div class="modal-actions detail-actions"><button id="detail-share" class="secondary-full">${o.isShared?'共有を停止':'コミュニティに共有'}</button><button id="detail-edit" class="secondary-full">編集</button><button id="detail-survey" class="secondary-full">調査の地点に入れる</button><button id="detail-delete" class="secondary-full" style="color:#ff9b9b">削除</button></div>`;showModal('観察記録',body);$('.modal').dataset.observationId=id;renderDetailPhotos(o);decorateObservationDetail(o);attachObservationLikes(o);attachObservationComments(o);const isOther=o.owner?.accountId&&communitySession?.accountId!==o.owner.accountId;$('.detail-actions').hidden=!!isOther;$('#detail-share').hidden=!!isOther;$('#detail-edit').hidden=!!isOther;$('#detail-survey').hidden=!!isOther;$('#detail-survey').onclick=()=>chooseSurveySpots(o);$('#detail-delete').hidden=!!isOther;$('#detail-share').onclick=()=>toggleObservationSharing(o.id);$('#detail-edit').onclick=()=>{if(isOther)return notify('他のメンバーの記録は編集できません');closeModal();openEditor(o);};$('#detail-delete').onclick=async()=>{if(isOther)return notify('他のメンバーの記録は削除できません');if(!confirm(o.owner?.accountId===communitySession?.accountId?'この記録をサーバーと端末から削除しますか？':'この観察記録を削除しますか？'))return;try{if(o.owner?.accountId===communitySession?.accountId)await serverRequest(`/api/v1/observations/${encodeURIComponent(o.id)}`,{method:'DELETE'});await dbDeleteObservation(o.id);observations=observations.filter(x=>x.id!==o.id);closeModal();renderBook();renderMapPins();notify('記録を削除しました');}catch(e){notify(e.message||'削除できませんでした');}};}
   let modalCleanup=null,reactionRefreshPending=false,reactionRevision=0;
   const reactionRevisions=new Map();
   const guideLikes=o=>o.isShared?Math.max(0,Number(o.likeCount)||0):0;
@@ -841,10 +1211,10 @@
     }
     if(!root.isConnected||communitySession?.token!==token)return;
     const tags=[];for(const[groupId,names]of Object.entries(remote.tagValues||{}))for(const name of names||[])tags.push({groupId,name});
-    for(const group of remote.tagGroups||[])if(!groups.some(g=>g.id===group.id))groups.push({...group,sharedOwner:remote.owner?.accountId||''});
+    separateSharedGroups();mergeRemoteGroups(remote);
     const keepExact=remote.locationPrivate&&prior?.locationPrivate&&remote.owner?.accountId===communitySession.accountId;
     const item={...(prior||{}),id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,place:keepExact?prior.place:remote.place||'',locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',speciesRelation:relationCode(remote.speciesRelation),genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:true,owner:remote.owner,localAccountId:remote.owner?.accountId};
-    await dbPutObservation(item);await dbSet('groups',groups);const index=observations.findIndex(o=>o.id===id);if(index<0)observations.push(item);else observations[index]=item;
+    await dbPutObservation(item);await dbSet('groups',groups);await dbSet('shared-groups',sharedGroups);const index=observations.findIndex(o=>o.id===id);if(index<0)observations.push(item);else observations[index]=item;
     if(beforeOpen)await beforeOpen();
     if(!root.isConnected||communitySession?.token!==token)return;
     switchView('book-view');showObservation(id);renderBook();renderMapPins();renderCustomFilters();
@@ -939,15 +1309,16 @@
     const savedBase=localStorage.getItem('biodiary-base-url')||'';
     $('#server-url').value=communitySession?.baseUrl||(isLegacyPiUrl(savedBase)?'':savedBase)||DEFAULT_SERVER;
     db=await openDB();observations=await dbGetAll();groups=(await dbGet('groups')||DEFAULT_GROUPS.map(g=>structuredClone(g))).filter(g=>g.id!=='time-of-day');
+    sharedGroups=await dbGet('shared-groups').catch(()=>null)||[];deletedGroupIds=await dbGet('deleted-groups').catch(()=>null)||[];
     mapTabs=await dbGet('maps')||mapTabs;communityMembers=await dbGet('community-members')||[];
     profile=await dbGet('profile')||{name:'自然観察者',avatar:'',id:`BD-${newId().slice(0,8).toUpperCase()}`,message:'',registeredAt:Date.now()};
     await dbSet('profile',profile);await dbSet('groups',groups);
     renderSeasons();renderBuiltInFilters();renderCustomFilters();renderSharingFilters();renderAccount();renderCommunitySession();renderCommunity();renderBook();await renderSyncStatus();
-    mainMap=L.map('map',{zoomControl:false,scrollWheelZoom:true,tap:true}).setView([36.2,138.25],5.15);
+    mainMap=L.map('map',{zoomControl:false,attributionControl:false,scrollWheelZoom:true,tap:true}).setView([36.2,138.25],5.15);
     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(mainMap);
     tiles.on('tileload',()=>$('#map-loading').classList.add('hidden'));
     tiles.on('tileerror',()=>{const status=$('#map-loading');status.textContent='地図タイルを読み込めません。通信環境を確認して再試行してください。';status.classList.remove('hidden');});
-    pinLayer=L.layerGroup().addTo(mainMap);renderMapPins();
+    pinLayer=L.layerGroup().addTo(mainMap);mainMap.on('click',()=>{if(selectedMapId)clearMapSelection();setSheetState('collapsed');});renderMapPins();
     const resizeMap=()=>requestAnimationFrame(()=>mainMap.invalidateSize({pan:false}));
     window.addEventListener('resize',resizeMap);window.addEventListener('pageshow',resizeMap);
     window.addEventListener('orientationchange',()=>setTimeout(resizeMap,250));
@@ -961,6 +1332,7 @@
     else {try{const response=await serverRequest('/api/v1/account/me');communitySession={...communitySession,displayName:response.account.displayName,communityMember:!!response.account.communityMember};sessionStorage.setItem('biodiary-session',JSON.stringify(communitySession));renderCommunitySession();await applyServerProfile(response.account);if(communitySession.communityMember)await refreshCommunityMembers();maybeShowOnboardingGuide(response.account);}catch(error){setServerMessage('アカウント情報を更新できませんでした。再ログインが必要な場合があります。');}}
     resizeMap();
     checkForSharedUpdates({force:true});
+    requestPersistentStorage();
   }catch(error){console.error(error);const status=$('#map-loading');if(status){status.textContent=`地図を初期化できませんでした：${error?.message||'原因不明'}`;status.classList.remove('hidden');}notify('画面の初期化に失敗しました。');}}
   start();
   if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(console.warn));

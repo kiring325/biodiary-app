@@ -133,6 +133,41 @@ object BiodiaryApi {
         members
     }
 
+    // ---- 定点調査の地点（ラズパイに保存する） ----
+    suspend fun surveySpots(session: BiodiarySession): List<SurveySpot> = withContext(Dispatchers.IO) {
+        val items = request(session.baseUrl, "/api/v1/survey-spots", token = session.token).optJSONArray("spots") ?: JSONArray()
+        (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::surveySpotFromJson) }
+    }
+
+    private fun surveySpotBody(name: String, memo: String, latitude: Double?, longitude: Double?) = JSONObject().apply {
+        put("name", name); put("memo", memo)
+        put("latitude", latitude ?: JSONObject.NULL); put("longitude", longitude ?: JSONObject.NULL)
+    }
+
+    suspend fun createSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val body = surveySpotBody(name, memo, latitude, longitude).put("id", id)
+            requireNotNull(surveySpotFromJson(request(session.baseUrl, "/api/v1/survey-spots", "POST", body, session.token).getJSONObject("spot")))
+        }
+
+    suspend fun updateSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$id", "PATCH", surveySpotBody(name, memo, latitude, longitude), session.token)
+            requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
+        }
+
+    suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
+        request(session.baseUrl, "/api/v1/survey-spots/$id", "DELETE", token = session.token)
+        Unit
+    }
+
+    // add が true なら地点に記録を入れ、false なら外す
+    suspend fun surveySpotRecord(session: BiodiarySession, spotId: String, observationId: String, add: Boolean): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$spotId/records/$observationId", if (add) "PUT" else "DELETE", token = session.token)
+            requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
+        }
+
     suspend fun likes(session: BiodiarySession, observationId: String, method: String = "GET") = withContext(Dispatchers.IO) {
         require(method in listOf("GET", "PUT", "DELETE"))
         request(session.baseUrl, "/api/v1/observations/$observationId/likes", method, token = session.token).getJSONObject("reaction")
@@ -405,7 +440,12 @@ object BiodiaryApi {
             for (index in 0 until batch.length()) items.put(batch.getJSONObject(index))
             offset += batchLength
         } while (batchLength == 200)
+        // 自分のタググループは手元の内容を正とし、手元にない（新しい端末など）かつ削除していないものだけ復元する。
+        // 他のメンバーのタググループは表示用に別保存し、自分の一覧には加えない
         val tagGroups = TagGroupStore.load(context).associateBy { it.id }.toMutableMap()
+        val deletedGroupIds = TagGroupStore.loadDeletedIds(context)
+        val sharedGroups = SharedTagGroupStore.load(context)
+            .associateBy { it.ownerAccountId to it.group.id }.toMutableMap()
         val existingById = ObservationStore.load(context).associateBy { it.id }
         var photoCount = 0
         var failedPhotos = 0
@@ -420,7 +460,14 @@ object BiodiaryApi {
                         TagDefinition(tag.optString("name"), tag.optString("colorHex", "#719B78"))
                     }
                     val id = group.optString("id")
-                    if (id.isNotBlank()) tagGroups[id] = UserTagGroup(id, group.optString("name"), tags)
+                    if (id.isBlank()) continue
+                    val owner = item.optJSONObject("owner")?.optString("accountId").orEmpty()
+                    val definition = UserTagGroup(id, group.optString("name"), tags)
+                    if (owner == session.accountId) {
+                        if (id !in tagGroups && id !in deletedGroupIds) tagGroups[id] = definition
+                    } else if (owner.isNotBlank()) {
+                        sharedGroups[owner to id] = SharedTagGroup(owner, definition)
+                    }
                 }
             }
             val id = item.optString("id")
@@ -490,6 +537,7 @@ object BiodiaryApi {
             } else local.add(serverItem)
         }
         TagGroupStore.save(context, tagGroups.values.toList())
+        SharedTagGroupStore.save(context, sharedGroups.values.toList())
         ObservationStore.replaceAll(context, local)
         val retainedPaths = local.flatMap { it.photoPaths }.toSet()
         obsoletePaths.filterNot { it in retainedPaths }.forEach { File(it).delete() }
@@ -559,14 +607,11 @@ object BiodiaryApi {
                     }
                     field("metadata", data.toString())
                     photos.forEachIndexed { index, photo ->
-                        val mime = if (observation.locationPrivate) "image/jpeg" else when (photo.extension.lowercase()) {
-                            "png" -> "image/png"; "webp" -> "image/webp"; else -> "image/jpeg"
-                        }
+                        // 送る写真からは、いつも撮影情報（位置・機種など）を外す。地図で場所を動かした記録でも、写真から元の場所が分からないようにするため
+                        val body = shareablePhoto(photo)
                         val fieldName = if (index == 0) "photo" else "photo${index + 1}"
-                        val filename = if (observation.locationPrivate) "observation.jpg" else photo.name
-                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$fieldName\"; filename=\"$filename\"\r\nContent-Type: $mime\r\n\r\n".toByteArray(Charsets.UTF_8))
-                        if (observation.locationPrivate) output.write(photoWithoutExif(photo))
-                        else photo.inputStream().use { it.copyTo(output) }
+                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$fieldName\"; filename=\"observation${index + 1}.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
+                        output.write(body)
                         output.write("\r\n".toByteArray(Charsets.UTF_8))
                     }
                     output.write("--$boundary--\r\n".toByteArray(Charsets.UTF_8))
@@ -585,7 +630,7 @@ object BiodiaryApi {
         if (normalized.startsWith("http://", true) && !normalized.contains("localhost") && !normalized.contains("127.0.0.1")) {
             error("インターネット経由の接続には https:// が必要です")
         }
-        val onPi = token != null && (path.startsWith("/api/v1/tag-groups") || path.startsWith("/api/v1/observations") || path.startsWith("/api/v1/notifications") ||
+        val onPi = token != null && (path.startsWith("/api/v1/tag-groups") || path.startsWith("/api/v1/survey-spots") || path.startsWith("/api/v1/observations") || path.startsWith("/api/v1/notifications") ||
             path.substringBefore('?').matches(Regex("/api/v1/community/members/BD-[A-F0-9]{8,12}/observations")))
         val ticket = if (onPi) piTicket(normalized, token!!) else null
         val connection = (URL((ticket?.baseUrl?.trimEnd('/') ?: normalized) + path).openConnection() as HttpURLConnection).apply {
@@ -623,6 +668,14 @@ object BiodiaryApi {
         put("speciesScientificName", item.speciesScientificName); put("speciesRelation", item.speciesRelation?.name.orEmpty()); put("genus", item.genus); put("family", item.family); put("order", item.order)
         put("tags", JSONArray(item.tags))
         put("tagValues", JSONObject().apply { item.tagValues.forEach { (key, values) -> put(key, JSONArray(values)) } })
+    }
+
+    // 共有する写真の中身。JPEG は画質を落とさずに撮影情報だけ外し（向きは残す）、それ以外の形式は描き直して JPEG にする
+    private fun shareablePhoto(file: File): ByteArray {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return PhotoPrivacy.jpegWithoutMetadata(file.readBytes(), orientation) ?: photoWithoutExif(file)
     }
 
     private fun photoWithoutExif(file: File): ByteArray {

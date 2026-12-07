@@ -22,23 +22,57 @@
 
     <main>
       <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" hidden></div>
-      <section id="map-view" class="view active">
-        <div class="section-heading"><div><p class="eyebrow">MY NATURE ALBUM</p><h1>観察記録</h1></div><div class="button-row"><button id="bulk-share" class="secondary-button">まとめて共有</button><button id="add-observation" class="primary-button">＋ 記録する</button><button id="map-new-tag-group" class="secondary-button">＋ タググループ</button></div></div>
-        <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
-        <div id="map-filters" class="custom-filters map-filters"></div>
-        <form id="place-search" class="place-search" role="search" autocomplete="off"><input id="place-search-input" type="search" placeholder="地名で地図を移動（例：高尾山）" enterkeyhint="search" aria-label="地名で地図を移動"><button type="submit" id="place-search-button" class="secondary-button">検索</button></form>
-        <p id="place-search-message" class="place-search-message" role="status" aria-live="polite" hidden></p>
-        <div id="place-results" class="place-results" hidden></div>
+      <section id="map-view" class="view active map-screen">
         <div id="map-wrap"><div id="map" aria-label="観察記録の地図"></div><div id="map-loading" class="map-loading">地図を読み込んでいます…</div></div>
-        <div id="map-summary" class="map-summary"></div>
-        <div class="map-legend"><span id="genre-legend" class="genre-legend"></span><span class="attribution">© OpenStreetMap contributors</span></div>
+        <div class="map-overlay">
+          <form id="place-search" class="place-search" role="search" autocomplete="off"><input id="place-search-input" type="search" placeholder="地名で地図を移動" enterkeyhint="search" aria-label="地名で地図を移動"><button type="submit" id="place-search-button" class="secondary-button">検索</button><button type="button" id="map-filter-button" class="map-filter-button" aria-pressed="false" aria-controls="map-sheet">絞り込み<span id="map-filter-count" class="map-filter-count" hidden></span></button></form>
+          <p id="place-search-message" class="place-search-message" role="status" aria-live="polite" hidden></p>
+          <div id="place-results" class="place-results" hidden></div>
+          <div id="active-filters" class="active-filters" role="group" aria-label="使っている絞り込み" hidden></div>
+          <div id="map-banner-slot" class="map-banner-slot"></div>
+        </div>
+        <section id="map-sheet" class="map-sheet" data-state="collapsed" aria-label="観察記録の一覧">
+          <button type="button" id="add-observation" class="map-fab" aria-label="観察を記録" title="観察を記録">＋</button>
+          <span class="map-attribution">© OpenStreetMap contributors</span>
+          <div id="map-sheet-handle" class="map-sheet-handle" role="button" tabindex="0" aria-expanded="false" aria-controls="map-sheet-body"><span class="map-sheet-grip" aria-hidden="true"></span><div class="map-sheet-head"><strong id="map-summary">0件の記録</strong><span id="map-sheet-sort" class="map-sheet-sort"></span></div></div>
+          <div id="map-sheet-body" class="map-sheet-body">
+            <div id="map-sheet-records" class="map-sheet-pane">
+              <div class="map-sheet-tools"><span id="map-sheet-note" class="map-sheet-note"></span><button type="button" id="bulk-share" class="quiet-button">まとめて共有</button></div>
+              <div id="map-selected"></div>
+              <div id="map-record-list" class="map-record-list"></div>
+            </div>
+            <div id="map-sheet-filters" class="map-sheet-pane" hidden>
+              <div class="map-sheet-tools"><strong class="map-sheet-pane-title">絞り込み</strong><button type="button" id="map-new-tag-group" class="quiet-button">＋ タググループ</button><button type="button" id="map-filter-done" class="primary-button map-sheet-done">一覧に戻る</button></div>
+              <div id="filter-groups" class="chip-row filter-group-row" role="group" aria-label="絞り込みの種類"></div>
+              <div id="map-filters" class="custom-filters map-filters"></div>
+              <button type="button" id="map-filter-clear" class="quiet-button map-filter-clear">絞り込みをすべて解除</button>
+              <div class="map-legend"><span id="genre-legend" class="genre-legend"></span></div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section id="calendar-view" class="view">
+        <div class="section-heading"><div><p class="eyebrow">CALENDAR</p><h1>カレンダー</h1></div></div>
+        <div class="calendar-controls">
+          <div class="segmented" role="group" aria-label="カレンダーに使う記録"><button type="button" data-calendar-scope="own" class="active" aria-pressed="true">自分の記録</button><button type="button" data-calendar-scope="community" aria-pressed="false">コミュニティの記録</button></div>
+          <div class="year-stepper"><button type="button" id="calendar-prev" class="icon-button" aria-label="前の年">‹</button><strong id="calendar-year-label" aria-live="polite"></strong><button type="button" id="calendar-next" class="icon-button" aria-label="次の年">›</button></div>
+        </div>
+        <p class="book-hint">種（和名）が入っている記録は和名で、入っていない記録は名前でまとめます。ひらがなとカタカナは同じものとして扱います。インスタント投稿は入りません。</p>
+        <div id="calendar-content"></div>
       </section>
 
       <section id="book-view" class="view">
         <div class="section-heading"><div><p class="eyebrow">FIELD GUIDE</p><h1>図鑑</h1></div><button id="book-add" class="primary-button">＋ 記録する</button></div>
-        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"><select id="book-category" aria-label="ジャンル"><option value="">すべてのジャンル</option></select><select id="book-sort" aria-label="図鑑の並び順"><option value="newest">新しい順</option><option value="name">あいうえお順</option><option value="oldest">古い順</option></select></div>
+        <p class="book-hint">写真を押すと記録を開きます。ジャンル名を押すと畳めます</p>
+        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"></div>
+        <div id="book-sort-chips" class="chip-row book-sort-chips" aria-label="図鑑の並び順"></div>
         <div id="book-share-filters" class="custom-filters"></div>
         <div id="book-grid" class="book-grid"></div>
+      </section>
+
+      <section id="survey-view" class="view">
+        <div id="survey-content"></div>
       </section>
 
       <section id="community-view" class="view">
@@ -81,14 +115,14 @@
           <button id="save-profile" class="primary-button wide">プロフィールを保存</button>
           <button id="server-logout" class="secondary-button wide">ログアウト</button>
         </article>
-        <article class="profile-card backup-card"><h2>端末内バックアップ</h2><p>記録をJSONファイルに書き出して、別の端末に読み込めます。</p><div class="button-row"><button id="export-data" class="secondary-button" aria-label="バックアップを書き出す">書き出す</button><button id="import-data" class="secondary-button" aria-label="バックアップを読み込む">読み込む</button><input id="import-file" type="file" accept="application/json" hidden></div><small>写真も含めたバックアップファイルを作成します。大きな写真が多い場合、ファイルサイズにご注意ください。</small></article>
+        <article class="profile-card backup-card"><h2>端末内バックアップ</h2><p>記録をJSONファイルに書き出して、別の端末に読み込めます。</p><p class="storage-note">共有していない記録とインスタント投稿は、このブラウザの中にだけ保存されています。ブラウザのデータを消したり、端末を変えたりすると元に戻せないので、ときどき書き出してください。</p><p id="storage-status" class="storage-status" role="status" hidden></p><div class="button-row"><button id="export-data" class="secondary-button" aria-label="バックアップを書き出す">書き出す</button><button id="import-data" class="secondary-button" aria-label="バックアップを読み込む">読み込む</button><input id="import-file" type="file" accept="application/json" hidden></div><small>写真も含めたバックアップファイルを作成します。大きな写真が多い場合、ファイルサイズにご注意ください。</small></article>
         <article class="profile-card tag-settings"><div class="settings-title"><h2>タググループ</h2><button id="new-tag-group" class="secondary-button">＋ グループ</button></div><div id="tag-group-list"></div></article>
         <p class="license-note">地図データ：© OpenStreetMap contributors · ODbL</p>
         <article class="profile-card"><h2>Android版をダウンロード</h2><p>公開中の最新版APKをダウンロードできます。Android端末向けです。</p><a class="primary-button apk-download-link" href="/Biodiary-latest.apk" download="Biodiary-latest.apk">最新版APKをダウンロード</a></article>
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="メインメニュー"><button class="nav-item selected" data-view="map-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg></span>地図</button><button class="nav-item" data-view="book-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19"/><path d="M9 8h7M9 11.5h5"/></svg></span>図鑑</button><button class="nav-item" data-view="community-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.6.2 4.5 2.1 4.5 4.9"/></svg></span>コミュニティ</button><button class="nav-item" data-view="account-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3.2"/><path d="M6 19c1.3-2.4 3.4-3.6 6-3.6s4.7 1.2 6 3.6"/></svg></span>アカウント</button></nav>
+    <nav class="bottom-nav" aria-label="メインメニュー"><button type="button" class="nav-arrow left" aria-label="メニューを左へ送る" hidden>‹</button><div class="nav-scroll"><button class="nav-item selected" data-view="map-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg></span>地図</button><button class="nav-item" data-view="calendar-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2.5M13.5 14h2.5M8 17.2h2.5"/></svg></span>カレンダー</button><button class="nav-item" data-view="book-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19"/><path d="M9 8h7M9 11.5h5"/></svg></span>図鑑</button><button class="nav-item" data-view="survey-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.6"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span>調査</button><button class="nav-item" data-view="community-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.6.2 4.5 2.1 4.5 4.9"/></svg></span>コミュニティ</button><button class="nav-item" data-view="account-view"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3.2"/><path d="M6 19c1.3-2.4 3.4-3.6 6-3.6s4.7 1.2 6 3.6"/></svg></span>アカウント</button></div><button type="button" class="nav-arrow right" aria-label="メニューを右へ送る" hidden>›</button></nav>
   </div>
   <div id="modal-root"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

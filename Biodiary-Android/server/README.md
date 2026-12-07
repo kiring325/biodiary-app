@@ -44,8 +44,13 @@
 | `GET` / `PUT` / `DELETE /api/v1/observations/{id}/likes` | いいね |
 | `GET /api/v1/observations/reactions/summary` | 共有投稿のいいね数の一覧 |
 | `GET /api/v1/notifications`、`PATCH /api/v1/notifications/read` | 通知（運営からのお知らせを含む）の取得と既読 |
+| `GET` / `POST /api/v1/survey-spots` | 定点調査の地点の一覧と登録（自分の地点だけ） |
+| `PATCH` / `DELETE /api/v1/survey-spots/{id}` | 地点の名前・メモ・位置の変更と削除 |
+| `PUT` / `DELETE /api/v1/survey-spots/{id}/records/{observationId}` | 地点に記録を入れる・外す |
 
 差分同期（`since` 指定）では、更新された記録に加えて現在閲覧できる記録 ID の一覧を返し、端末は一覧にない共有記録を削除します。
+
+定点調査の地点は、記録の ID だけを持ちます（共有していない記録は端末にしかないため）。今は持ち主だけが見られます。あとでコミュニティと共有できるよう、地点には `visibility`（今は `private` だけ）、記録には入れた人（`added_by`）を残しています。
 
 ## 運営からのお知らせ
 
@@ -78,6 +83,7 @@ python3 -m unittest discover -s tests
 | `tests/test_communities.py` | コミュニティ間で投稿・メンバー・いいね・通知が分離されること |
 | `tests/test_read_only.py` | 見学専用アカウントが閲覧だけでき、書き込みは拒否されること |
 | `tests/test_announcements.py` | お知らせが送り先のメンバーだけに届き、メンバーごとに既読にできること |
+| `tests/test_survey_spots.py` | 定点調査の地点の作成・変更・記録の出し入れ・削除と、持ち主以外から見えないこと |
 
 ## 構成ファイル
 

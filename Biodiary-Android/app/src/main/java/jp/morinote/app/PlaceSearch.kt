@@ -1,8 +1,11 @@
 package jp.morinote.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -91,8 +96,14 @@ internal object PlaceSearch {
 }
 
 // 地図の上の地名検索。候補が1つならそのまま移動し、複数なら候補を並べて選んでもらう
+// floating=true は地図の上に浮かせるとき（地図が透けないよう、入力欄とボタンに暗い背景を付ける）。trailing は同じ行の右端に足すボタン
 @Composable
-internal fun PlaceSearchBar(onSelect: (PlaceCandidate) -> Unit, modifier: Modifier = Modifier) {
+internal fun PlaceSearchBar(
+    onSelect: (PlaceCandidate) -> Unit,
+    modifier: Modifier = Modifier,
+    floating: Boolean = false,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var query by remember { mutableStateOf("") }
@@ -128,19 +139,33 @@ internal fun PlaceSearchBar(onSelect: (PlaceCandidate) -> Unit, modifier: Modifi
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("地名で地図を移動（例：高尾山）") },
+                placeholder = { Text("地名で地図を移動") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                 colors = readableOutlinedTextFieldColors(),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(
+                    if (floating) Modifier.background(Color(0xF2181A14), RoundedCornerShape(4.dp)) else Modifier
+                ),
             )
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { runSearch() }, enabled = !busy && query.isNotBlank(), colors = readableOutlinedButtonColors()) {
-                LoadingLabel("検索", busy, "検索中…")
+            Spacer(Modifier.width(if (floating) 6.dp else 8.dp))
+            if (floating) {
+                Button(
+                    onClick = { runSearch() }, enabled = !busy && query.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xF229301A), contentColor = Color.White,
+                        disabledContainerColor = Color(0xE629301A), disabledContentColor = Color.White.copy(alpha = .6f)),
+                    modifier = Modifier.heightIn(min = 52.dp),
+                ) { LoadingLabel("検索", busy, "検索中…") }
+            } else {
+                OutlinedButton(onClick = { runSearch() }, enabled = !busy && query.isNotBlank(), colors = readableOutlinedButtonColors()) {
+                    LoadingLabel("検索", busy, "検索中…")
+                }
             }
+            trailing()
         }
         if (message.isNotBlank()) {
-            Text(message, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(top = 4.dp))
+            Text(message, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(top = 4.dp).then(
+                if (floating) Modifier.background(Color(0xEE181A14), RoundedCornerShape(10.dp)).padding(horizontal = 11.dp, vertical = 7.dp) else Modifier
+            ))
         }
         if (candidates.isNotEmpty()) {
             Card(
