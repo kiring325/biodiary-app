@@ -354,3 +354,6 @@ body.map-mode{overflow:hidden}
 .survey-delete{margin-top:14px}
 .survey-actions{margin:4px 0 16px}
 .sg-year{box-shadow:4px 0 0 #181a14}
+/* Leaflet の「印の中の画像は width:auto」より強くして、横長・縦長の写真もピンの枠に収める */
+.leaflet-container .leaflet-marker-pane .photo-pin>img{width:100%;height:100%;object-fit:cover}
+.leaflet-container .leaflet-marker-pane .owner-avatar img{width:100%;height:100%;object-fit:cover}

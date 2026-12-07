@@ -457,7 +457,7 @@
     if(!mainMap)return;
     pinLayer.clearLayers();mapMarkers.clear();
     const matched=observations.filter(mapMatches),list=matched.filter(o=>mapPoint(o));
-    // 100m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいものを出し、右上に「+n」、左上に投稿した人のアイコンを並べる
+    // 250m 以内の記録は1つのピンにまとめる。写真はいいねの多いもの、同じなら新しいものを出し、右上に「+n」、左上に投稿した人のアイコンを並べる
     clusterMapRecords(list).forEach(({top,members})=>{
       const point=mapPoint(top),node=document.createElement('div');
       node.className='photo-pin';node.style.setProperty('--genre-color',categoryColor(top.category));
@@ -481,6 +481,9 @@
   const bookLabel=o=>creatureLabel(o)||String(o.scientificName||'').trim();
   const mostUsedLabel=labels=>[...labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];
   const creatureKey=o=>o.instant?'':normalizeCreatureName(creatureLabel(o));
+  // 生きものの名前で探す：名前・種（和名）・学名・属・科を、ひらがなとカタカナ・全角と半角の違いなしで比べる
+  const creatureSearchText=o=>normalizeCreatureName([o.name,o.species,o.scientificName,o.genus,o.family].filter(Boolean).join(''));
+  const creatureMatches=(o,q)=>!q||creatureSearchText(o).includes(q);
   // 同じ生きものの記録をまとめる。見出しには、いちばん多く使われている書き方を出す
   function groupByCreature(list){const groups=new Map();for(const o of list){const key=creatureKey(o);if(!key)continue;let g=groups.get(key);if(!g){g={key,labels:new Map(),records:[]};groups.set(key,g);}g.records.push(o);const label=creatureLabel(o);g.labels.set(label,(g.labels.get(label)||0)+1);}
     for(const g of groups.values())g.label=[...g.labels].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja'))[0][0];return [...groups.values()];}
@@ -495,6 +498,7 @@
   function firstRecordIn(group,year){let first=null;for(const o of group.records)if(recordYear(o.date)===year&&(!first||Number(o.date)<Number(first.date)))first=o;return first;}
   function initCalendar(){
     $$('[data-calendar-scope]').forEach(b=>b.onclick=()=>{calendarScope=b.dataset.calendarScope;$$('[data-calendar-scope]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});renderCalendar();});
+    $('#calendar-search').oninput=renderCalendar;
     $('#calendar-prev').onclick=()=>{calendarYear--;renderCalendar();};$('#calendar-next').onclick=()=>{calendarYear++;renderCalendar();};
   }
   function firstSightingRow(group,current,previous,isNew){
@@ -509,7 +513,8 @@
     const root=$('#calendar-content');if(!root)return;
     const thisYear=new Date().getFullYear();if(calendarYear>thisYear)calendarYear=thisYear;
     $('#calendar-year-label').textContent=calendarYear+'年';$('#calendar-next').disabled=calendarYear>=thisYear;
-    const groups=groupByCreature(calendarRecords());
+    const query=normalizeCreatureName($('#calendar-search')?.value||''),all=groupByCreature(calendarRecords()),groups=query?all.filter(g=>g.records.some(o=>creatureMatches(o,query))):all;
+    if(query&&all.length&&!groups.length){root.innerHTML='<div class="empty-state">その名前の生きものは見つかりませんでした。</div>';return;}
     if(!groups.length){root.innerHTML=`<div class="empty-state">${calendarScope==='own'?'名前の入った自分の記録がまだありません。':'共有された記録がまだありません。'}</div>`;return;}
     const rows=groups.map(g=>({g,current:firstRecordIn(g,calendarYear),previous:firstRecordIn(g,calendarYear-1),isNew:!g.records.some(o=>recordYear(o.date)<calendarYear)}));
     const seen=rows.filter(r=>r.current).sort((a,b)=>monthDayValue(a.current.date)-monthDayValue(b.current.date)||a.g.label.localeCompare(b.g.label,'ja'));
@@ -654,7 +659,7 @@
   function mapRecordOwner(o){if(!o.isShared||!o.owner?.accountId||o.owner.accountId===communitySession?.accountId)return '';const owner=ownerFor(o);return owner?.displayName||owner?.loginName||'共有者';}
   function highlightSelectedPin(){const chosen=mapMarkers.get(selectedMapId);new Set(mapMarkers.values()).forEach(marker=>{const on=marker===chosen;marker.getElement()?.classList.toggle('is-selected',on);marker.setZIndexOffset(on?1000:0);});}
   // ---- 地図のピンのまとめ ----
-  const CLUSTER_METERS=100;
+  const CLUSTER_METERS=250;
   const recordLikes=o=>Number(o.likeCount)||0,recordPostedAt=o=>Number(o.postedAt)||Number(o.date)||0;
   const pinPriority=(a,b)=>recordLikes(b)-recordLikes(a)||recordPostedAt(b)-recordPostedAt(a)||String(a.id).localeCompare(String(b.id));
   function clusterMapRecords(list){
@@ -738,7 +743,7 @@
   const BOOK_COLLAPSED_KEY='biodiary-book-collapsed';
   let bookCollapsed=new Set((()=>{try{return JSON.parse(localStorage.getItem(BOOK_COLLAPSED_KEY))||[];}catch{return [];}})());
   function saveBookCollapsed(){localStorage.setItem(BOOK_COLLAPSED_KEY,JSON.stringify([...bookCollapsed]));}
-  function renderBook(){const q=$('#book-search').value.trim().toLocaleLowerCase(),sort=bookSort;const entries=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&(!q||`${o.name} ${o.species} ${o.scientificName} ${o.genus} ${o.family}`.toLocaleLowerCase().includes(q))).forEach(o=>{const label=bookLabel(o),creature=normalizeCreatureName(label);if(!creature)return;const category=(CATEGORY_BY_NAME.get(o.category)||FALLBACK_CATEGORY).code,key=category+'\n'+creature;if(!entries.has(key))entries.set(key,{labels:new Map(),category,records:[]});const entry=entries.get(key);entry.records.push(o);entry.labels.set(label,(entry.labels.get(label)||0)+1);});const items=[...entries.values()].map(({labels,category,records})=>({name:mostUsedLabel(labels),category,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));
+  function renderBook(){const q=normalizeCreatureName($('#book-search').value),sort=bookSort;const entries=new Map();observations.filter(o=>(!activeShareOwners.size||(o.isShared&&activeShareOwners.has(o.owner?.accountId)))&&creatureMatches(o,q)).forEach(o=>{const label=bookLabel(o),creature=normalizeCreatureName(label);if(!creature)return;const category=(CATEGORY_BY_NAME.get(o.category)||FALLBACK_CATEGORY).code,key=category+'\n'+creature;if(!entries.has(key))entries.set(key,{labels:new Map(),category,records:[]});const entry=entries.get(key);entry.records.push(o);entry.labels.set(label,(entry.labels.get(label)||0)+1);});const items=[...entries.values()].map(({labels,category,records})=>({name:mostUsedLabel(labels),category,o:records.sort(guideOrder)[0],newest:Math.max(...records.map(guidePostedAt)),oldest:Math.min(...records.map(guidePostedAt))}));items.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ja'):sort==='oldest'?a.oldest-b.oldest||a.name.localeCompare(b.name,'ja'):b.newest-a.newest||a.name.localeCompare(b.name,'ja'));
     const card=({name,o})=>`<article class="creature-card" data-observation="${esc(o.id)}"><div class="creature-photo" style="--genre-color:${categoryColor(o.category)}">${o.photo?`<img alt="${esc(name)}" src="${photoUrl(o)}">`:'<div class="creature-empty">🌿</div>'}${avatarBadge(o)}${isOwnObservation(o)?`<button type="button" class="catalog-edit-shortcut" data-edit-observation="${esc(o.id)}" aria-label="${esc(name)}の記録を編集" title="編集">✎</button>`:''}</div><strong>${esc(name)}</strong></article>`;
     // 検索中は該当のないジャンルを出さない。旧記録のジャンルは記録があるときだけ出す
     const sections=SHARED.categories.map(c=>({c,list:items.filter(x=>x.category===c.code)})).filter(({c,list})=>list.length||(!q&&c.selectable));

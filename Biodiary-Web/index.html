@@ -58,6 +58,7 @@
           <div class="segmented" role="group" aria-label="カレンダーに使う記録"><button type="button" data-calendar-scope="own" class="active" aria-pressed="true">自分の記録</button><button type="button" data-calendar-scope="community" aria-pressed="false">コミュニティの記録</button></div>
           <div class="year-stepper"><button type="button" id="calendar-prev" class="icon-button" aria-label="前の年">‹</button><strong id="calendar-year-label" aria-live="polite"></strong><button type="button" id="calendar-next" class="icon-button" aria-label="次の年">›</button></div>
         </div>
+        <div class="book-controls"><input id="calendar-search" type="search" placeholder="生きものの名前で探す（ひらがなでも可）"></div>
         <p class="book-hint">種（和名）が入っている記録は和名で、入っていない記録は名前でまとめます。ひらがなとカタカナは同じものとして扱います。インスタント投稿は入りません。</p>
         <div id="calendar-content"></div>
       </section>
@@ -65,7 +66,7 @@
       <section id="book-view" class="view">
         <div class="section-heading"><div><p class="eyebrow">FIELD GUIDE</p><h1>図鑑</h1></div><button id="book-add" class="primary-button">＋ 記録する</button></div>
         <p class="book-hint">写真を押すと記録を開きます。ジャンル名を押すと畳めます</p>
-        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものを検索"></div>
+        <div class="book-controls"><input id="book-search" type="search" placeholder="生きものの名前で探す（ひらがなでも可）"></div>
         <div id="book-sort-chips" class="chip-row book-sort-chips" aria-label="図鑑の並び順"></div>
         <div id="book-share-filters" class="custom-filters"></div>
         <div id="book-grid" class="book-grid"></div>

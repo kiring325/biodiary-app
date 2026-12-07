@@ -117,8 +117,8 @@ internal fun ActiveFilterChip(label: String, tint: Color, onRemove: () -> Unit) 
 }
 
 // ---- 地図のピンのまとめ ----
-// 100m 以内の記録は1つのピンにまとめる。priority で先に来るもの（いいねの多いもの、同じなら新しいもの）が写真に出る
-internal const val CLUSTER_METERS = 100.0
+// 250m 以内の記録は1つのピンにまとめる。priority で先に来るもの（いいねの多いもの、同じなら新しいもの）が写真に出る
+internal const val CLUSTER_METERS = 250.0
 
 internal class PinCluster<T>(val top: T, val members: List<T>)
 

@@ -134,7 +134,7 @@ object BiodiaryApi {
     }
 
     // ---- 定点調査の地点（ラズパイに保存する） ----
-    suspend fun surveySpots(session: BiodiarySession): List<SurveySpot> = withContext(Dispatchers.IO) {
+    internal suspend fun surveySpots(session: BiodiarySession): List<SurveySpot> = withContext(Dispatchers.IO) {
         val items = request(session.baseUrl, "/api/v1/survey-spots", token = session.token).optJSONArray("spots") ?: JSONArray()
         (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::surveySpotFromJson) }
     }
@@ -144,25 +144,25 @@ object BiodiaryApi {
         put("latitude", latitude ?: JSONObject.NULL); put("longitude", longitude ?: JSONObject.NULL)
     }
 
-    suspend fun createSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+    internal suspend fun createSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
         withContext(Dispatchers.IO) {
             val body = surveySpotBody(name, memo, latitude, longitude).put("id", id)
             requireNotNull(surveySpotFromJson(request(session.baseUrl, "/api/v1/survey-spots", "POST", body, session.token).getJSONObject("spot")))
         }
 
-    suspend fun updateSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+    internal suspend fun updateSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
         withContext(Dispatchers.IO) {
             val response = request(session.baseUrl, "/api/v1/survey-spots/$id", "PATCH", surveySpotBody(name, memo, latitude, longitude), session.token)
             requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
         }
 
-    suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
+    internal suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
         request(session.baseUrl, "/api/v1/survey-spots/$id", "DELETE", token = session.token)
         Unit
     }
 
     // add が true なら地点に記録を入れ、false なら外す
-    suspend fun surveySpotRecord(session: BiodiarySession, spotId: String, observationId: String, add: Boolean): SurveySpot =
+    internal suspend fun surveySpotRecord(session: BiodiarySession, spotId: String, observationId: String, add: Boolean): SurveySpot =
         withContext(Dispatchers.IO) {
             val response = request(session.baseUrl, "/api/v1/survey-spots/$spotId/records/$observationId", if (add) "PUT" else "DELETE", token = session.token)
             requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
