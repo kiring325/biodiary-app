@@ -365,3 +365,11 @@ body.map-mode{overflow:hidden}
 .survey-map-photo{position:relative;padding:0;border:1px solid #ffffff20;border-radius:10px;overflow:hidden;background:#29301a;aspect-ratio:1;cursor:pointer}
 .survey-map-photo img{display:block;width:100%;height:100%;object-fit:cover}
 .survey-map-photo small{position:absolute;left:3px;bottom:3px;padding:0 5px;border-radius:7px;background:#181a14cc;color:#fff;font-size:10px;line-height:16px}
+/* 推し写真：写真の右下（いいねがあるときはその左）の☆ボタン。推すと★になる */
+.detail-photo>.observation-oshi{position:absolute;right:8px;bottom:8px;z-index:3;width:56px;height:56px;margin:0;padding:0}
+.detail-photo>.observation-oshi.beside-likes{right:72px}
+.oshi-button{display:flex;flex-direction:column;align-items:center;justify-content:center;width:56px;height:56px;min-height:0;padding:0;border:1px solid #ffffff65;border-radius:50%;background:#181a14eb;color:#d9d917;box-shadow:0 2px 8px #0006;cursor:pointer}
+.oshi-button[aria-pressed=true],.oshi-badge{border-color:#d9d917;background:#29301af2}
+.oshi-button:disabled{opacity:.7;cursor:default}
+.oshi-symbol{font-size:24px;line-height:26px}
+.oshi-label{font-size:11px;line-height:14px}

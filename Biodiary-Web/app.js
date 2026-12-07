@@ -324,7 +324,7 @@
           }
           const tags=[];for(const[groupId,names]of Object.entries(remote.tagValues||{}))for(const name of names||[])tags.push({groupId,name});
           const keepExact=!!(remote.locationPrivate&&prior?.locationPrivate&&remote.owner?.accountId===accountId);
-          const item={...(prior||{}),id:remote.id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',place:keepExact?prior.place:remote.place||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',speciesRelation:relationCode(remote.speciesRelation),genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:!!remote.shared,owner:remote.owner,localAccountId:remote.owner?.accountId||accountId,remoteUpdatedAt:photoFailed?0:revision};
+          const item={...(prior||{}),id:remote.id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,oshi:'oshi' in remote?!!remote.oshi:!!prior?.oshi,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',place:keepExact?prior.place:remote.place||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',speciesRelation:relationCode(remote.speciesRelation),genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:!!remote.shared,owner:remote.owner,localAccountId:remote.owner?.accountId||accountId,remoteUpdatedAt:photoFailed?0:revision};
           delete item._url;await dbPutObservation(item);
           const ix=observations.findIndex(o=>o.id===item.id);if(ix<0)observations.push(item);else observations[ix]=item;
           changed++;
@@ -688,7 +688,9 @@
   // ---- 地図のピンのまとめ ----
   const CLUSTER_METERS=100;
   const recordLikes=o=>Number(o.likeCount)||0,recordPostedAt=o=>Number(o.postedAt)||Number(o.date)||0;
-  const pinPriority=(a,b)=>recordLikes(b)-recordLikes(a)||recordPostedAt(b)-recordPostedAt(a)||String(a.id).localeCompare(String(b.id));
+  // 並べ方：いいねの多いもの → 推し写真 → 新しいもの
+  const recordOshi=o=>o.oshi?1:0;
+  const pinPriority=(a,b)=>recordLikes(b)-recordLikes(a)||recordOshi(b)-recordOshi(a)||recordPostedAt(b)-recordPostedAt(a)||String(a.id).localeCompare(String(b.id));
   function clusterMapRecords(list){
     const sorted=[...list].sort(pinPriority),points=new Map(sorted.map(o=>[o.id,mapPoint(o)])),used=new Set(),clusters=[];
     const latSpan=CLUSTER_METERS/111320;
@@ -982,7 +984,7 @@
   function pickLocation(){const el=$('#editor-map');if(!el)return;el.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>editorLocationMap?.invalidateSize(),250);}
   async function saveObservation(){const name=$('#obs-name').value.trim();if(!name)return notify('生きものの名前を入力してください');if(!CATEGORIES.includes($('#obs-category').value))return notify('ジャンルを選択してください');const coords=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(currentObservation?recordPoint(currentObservation):null);if(!coords){notify('現在地を使うか、地図で観察場所を選んでください');return;}try{const photos=await prepareEditorPhotos(),photo=photos[0];const tags=$$('#custom-tag-fields input:checked').map(x=>({groupId:x.dataset.group,name:x.value}));const locationPrivate=$('#location-private').checked,prefecture=$('#obs-prefecture').value;if(locationPrivate&&!prefecture)return requirePrefecture();const record={...(currentObservation||{}),id:currentObservation?.id||newId(),name,photo,photos,date:new Date($('#obs-date').value).getTime(),lat:coords.lat,lng:coords.lng,locationPrivate,prefecture:locationPrivate?prefecture:'',place:$('#obs-place').value.trim(),comment:$('#obs-comment').value.trim(),category:$('#obs-category').value,species:$('#obs-species').value.trim(),scientificName:$('#obs-scientific').value.trim(),speciesRelation:relationCode($('#obs-relation').value),genus:$('#obs-genus').value.trim(),family:$('#obs-family').value.trim(),order:$('#obs-order').value.trim(),mapId:'japan',tags,localAccountId:communitySession.accountId,postedAt:currentObservation?.postedAt||currentObservation?.date||Date.now(),instant:false};if(record.isShared||record.owner?.accountId===communitySession?.accountId){if(!communitySession)throw new Error('共有中の記録を編集するにはログインしてください。');await uploadObservation(record,true);}await dbPutObservation(record);const ix=observations.findIndex(o=>o.id===record.id);if(ix>=0)observations[ix]=record;else observations.push(record);selectedPhoto=null;sourceImage=null;closeModal();renderBuiltInFilters();renderMapPins();renderBook();notify('観察記録を保存しました');requestPersistentStorage();}catch(err){console.error(err);notify(err.message||'保存できませんでした。写真サイズを小さくしてお試しください。');}}
   function requirePrefecture(){const field=$('#obs-prefecture');field.focus();field.scrollIntoView({behavior:'smooth',block:'center'});notify('保存するには都道府県を選んでください');}
-  function serverObservation(o,shared){const tagValues={};for(const t of o.tags||[])(tagValues[t.groupId]??=[]).push(t.name);const point=mapPoint(o);if(!point)throw new Error('位置情報がありません。記録を編集して場所を指定してください。');return{id:o.id,name:o.name,photoCount:observationPhotos(o).length,dateMillis:o.date,latitude:point.lat,longitude:point.lng,place:o.locationPrivate?'':o.place||'',locationPrivate:!!o.locationPrivate,prefecture:o.locationPrivate?o.prefecture||'':'',comment:o.comment||'',category:o.category||'その他',species:o.species||'',speciesScientificName:o.scientificName||'',speciesRelation:relationCode(o.speciesRelation),genus:o.genus||'',family:o.family||'',order:o.order||'',tags:(o.tags||[]).map(t=>t.name),tagValues,shared};}
+  function serverObservation(o,shared){const tagValues={};for(const t of o.tags||[])(tagValues[t.groupId]??=[]).push(t.name);const point=mapPoint(o);if(!point)throw new Error('位置情報がありません。記録を編集して場所を指定してください。');return{id:o.id,name:o.name,photoCount:observationPhotos(o).length,dateMillis:o.date,latitude:point.lat,longitude:point.lng,place:o.locationPrivate?'':o.place||'',locationPrivate:!!o.locationPrivate,prefecture:o.locationPrivate?o.prefecture||'':'',comment:o.comment||'',category:o.category||'その他',species:o.species||'',speciesScientificName:o.scientificName||'',speciesRelation:relationCode(o.speciesRelation),genus:o.genus||'',family:o.family||'',order:o.order||'',tags:(o.tags||[]).map(t=>t.name),tagValues,shared,oshi:!!o.oshi};}
   function photoWithoutExif(blob){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(blob),image=new Image();image.onload=()=>{const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);URL.revokeObjectURL(url);canvas.toBlob(result=>result?resolve(result):reject(new Error('写真を処理できませんでした')),'image/jpeg',.85);};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('写真を読み込めませんでした'));};image.src=url;});}
   async function uploadObservation(o,update,syncGroups=true){
     if(!communitySession)throw new Error('コミュニティへログインしてください。');
@@ -1117,16 +1119,17 @@
     section.onclick=event=>{const edit=event.target.closest('[data-edit-related]');if(edit){const record=observations.find(item=>item.id===edit.dataset.editRelated);if(record&&isOwnObservation(record))openEditor(record);return;}const button=event.target.closest('[data-related-post]');if(button&&button.dataset.relatedPost!==o.id)showObservation(button.dataset.relatedPost);};
     $('.related-post[aria-pressed=true]',section)?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
-  function showObservation(id){const o=observations.find(x=>x.id===id);if(!o)return;const body=`<div class="detail-photo" style="--genre-color:${categoryColor(o.category)}"><img class="photo-preview" src="${photoUrl(o)}" alt="${esc(mapRecordName(o))}">${avatarBadge(o)}</div><h3 style="color:#d9d917;margin:13px 0 4px">${esc(mapRecordName(o))}</h3>${o.instant?'<p class="instant-note">インスタント投稿です。共有するには「編集」で名前とジャンルを入力して保存してください。</p>':''}<p>${esc(o.category||'ジャンル未入力')} · ${esc(seasonFor(o.date).name)}<br>撮影：${esc(localDateTime(o.date))}${Number(o.postedAt)>0?`<br>投稿：${esc(localDateTime(o.postedAt))}`:''}</p><p>${o.locationPrivate?`場所の詳細は非公開です（${esc(o.prefecture)}の県庁所在地）`:esc(o.place||'場所のメモなし')}<br>${coordinateLabel(o)}</p>${o.species?`<p>種：${esc(o.species)}${relationLabel(o.speciesRelation)?`（${esc(relationLabel(o.speciesRelation))}）`:''}</p>`:relationLabel(o.speciesRelation)?`<p>種との関係：${esc(relationLabel(o.speciesRelation))}</p>`:''}${o.scientificName?`<p>学名：<i>${esc(o.scientificName)}</i></p>`:''}${o.genus?`<p>属：${esc(o.genus)}　科：${esc(o.family)}　目：${esc(o.order)}</p>`:''}${o.comment?`<p>${esc(o.comment)}</p>`:''}${o.isShared&&o.owner?.accountId?`<p>共有者：${esc(ownerFor(o)?.displayName||o.owner.displayName||o.owner.loginName||o.owner.accountId)}</p>`:''}${(o.tags||[]).map(t=>{const g=groupForTag(o,t.groupId),tag=g?.tags.find(x=>x.name===t.name);return `<span class="tag-badge" style="background:${safeColor(tag?.colorHex)}">${esc(t.name)}</span>`}).join('')}<div class="modal-actions detail-actions"><button id="detail-share" class="secondary-full">${o.isShared?'共有を停止':'コミュニティに共有'}</button><button id="detail-edit" class="secondary-full">編集</button><button id="detail-survey" class="secondary-full">調査の地点に入れる</button><button id="detail-delete" class="secondary-full" style="color:#ff9b9b">削除</button></div>`;showModal('観察記録',body);$('.modal').dataset.observationId=id;renderDetailPhotos(o);decorateObservationDetail(o);attachObservationLikes(o);attachObservationComments(o);const isOther=o.owner?.accountId&&communitySession?.accountId!==o.owner.accountId;$('.detail-actions').hidden=!!isOther;$('#detail-share').hidden=!!isOther;$('#detail-edit').hidden=!!isOther;$('#detail-survey').hidden=!!isOther;$('#detail-survey').onclick=()=>chooseSurveySpots(o);$('#detail-delete').hidden=!!isOther;$('#detail-share').onclick=()=>toggleObservationSharing(o.id);$('#detail-edit').onclick=()=>{if(isOther)return notify('他のメンバーの記録は編集できません');closeModal();openEditor(o);};$('#detail-delete').onclick=async()=>{if(isOther)return notify('他のメンバーの記録は削除できません');if(!confirm(o.owner?.accountId===communitySession?.accountId?'この記録をサーバーと端末から削除しますか？':'この観察記録を削除しますか？'))return;try{if(o.owner?.accountId===communitySession?.accountId)await serverRequest(`/api/v1/observations/${encodeURIComponent(o.id)}`,{method:'DELETE'});await dbDeleteObservation(o.id);observations=observations.filter(x=>x.id!==o.id);closeModal();renderBook();renderMapPins();notify('記録を削除しました');}catch(e){notify(e.message||'削除できませんでした');}};}
+  function showObservation(id){const o=observations.find(x=>x.id===id);if(!o)return;const body=`<div class="detail-photo" style="--genre-color:${categoryColor(o.category)}"><img class="photo-preview" src="${photoUrl(o)}" alt="${esc(mapRecordName(o))}">${avatarBadge(o)}</div><h3 style="color:#d9d917;margin:13px 0 4px">${esc(mapRecordName(o))}</h3>${o.instant?'<p class="instant-note">インスタント投稿です。共有するには「編集」で名前とジャンルを入力して保存してください。</p>':''}<p>${esc(o.category||'ジャンル未入力')} · ${esc(seasonFor(o.date).name)}<br>撮影：${esc(localDateTime(o.date))}${Number(o.postedAt)>0?`<br>投稿：${esc(localDateTime(o.postedAt))}`:''}</p><p>${o.locationPrivate?`場所の詳細は非公開です（${esc(o.prefecture)}の県庁所在地）`:esc(o.place||'場所のメモなし')}<br>${coordinateLabel(o)}</p>${o.species?`<p>種：${esc(o.species)}${relationLabel(o.speciesRelation)?`（${esc(relationLabel(o.speciesRelation))}）`:''}</p>`:relationLabel(o.speciesRelation)?`<p>種との関係：${esc(relationLabel(o.speciesRelation))}</p>`:''}${o.scientificName?`<p>学名：<i>${esc(o.scientificName)}</i></p>`:''}${o.genus?`<p>属：${esc(o.genus)}　科：${esc(o.family)}　目：${esc(o.order)}</p>`:''}${o.comment?`<p>${esc(o.comment)}</p>`:''}${o.isShared&&o.owner?.accountId?`<p>共有者：${esc(ownerFor(o)?.displayName||o.owner.displayName||o.owner.loginName||o.owner.accountId)}</p>`:''}${(o.tags||[]).map(t=>{const g=groupForTag(o,t.groupId),tag=g?.tags.find(x=>x.name===t.name);return `<span class="tag-badge" style="background:${safeColor(tag?.colorHex)}">${esc(t.name)}</span>`}).join('')}<div class="modal-actions detail-actions"><button id="detail-share" class="secondary-full">${o.isShared?'共有を停止':'コミュニティに共有'}</button><button id="detail-edit" class="secondary-full">編集</button><button id="detail-survey" class="secondary-full">調査の地点に入れる</button><button id="detail-delete" class="secondary-full" style="color:#ff9b9b">削除</button></div>`;showModal('観察記録',body);$('.modal').dataset.observationId=id;renderDetailPhotos(o);decorateObservationDetail(o);attachObservationLikes(o);attachObservationOshi(o);attachObservationComments(o);const isOther=o.owner?.accountId&&communitySession?.accountId!==o.owner.accountId;$('.detail-actions').hidden=!!isOther;$('#detail-share').hidden=!!isOther;$('#detail-edit').hidden=!!isOther;$('#detail-survey').hidden=!!isOther;$('#detail-survey').onclick=()=>chooseSurveySpots(o);$('#detail-delete').hidden=!!isOther;$('#detail-share').onclick=()=>toggleObservationSharing(o.id);$('#detail-edit').onclick=()=>{if(isOther)return notify('他のメンバーの記録は編集できません');closeModal();openEditor(o);};$('#detail-delete').onclick=async()=>{if(isOther)return notify('他のメンバーの記録は削除できません');if(!confirm(o.owner?.accountId===communitySession?.accountId?'この記録をサーバーと端末から削除しますか？':'この観察記録を削除しますか？'))return;try{if(o.owner?.accountId===communitySession?.accountId)await serverRequest(`/api/v1/observations/${encodeURIComponent(o.id)}`,{method:'DELETE'});await dbDeleteObservation(o.id);observations=observations.filter(x=>x.id!==o.id);closeModal();renderBook();renderMapPins();notify('記録を削除しました');}catch(e){notify(e.message||'削除できませんでした');}};}
   let modalCleanup=null,reactionRefreshPending=false,reactionRevision=0;
   const reactionRevisions=new Map();
   const guideLikes=o=>o.isShared?Math.max(0,Number(o.likeCount)||0):0;
   const guidePostedAt=o=>Number(o.postedAt||o.createdAt||o.date)||0;
-  const guideOrder=(a,b)=>guideLikes(b)-guideLikes(a)||guidePostedAt(b)-guidePostedAt(a)||String(b.id).localeCompare(String(a.id));
+  // 図鑑の代表写真：いいねの多いもの → 推し写真 → 新しいもの
+  const guideOrder=(a,b)=>guideLikes(b)-guideLikes(a)||(b.oshi?1:0)-(a.oshi?1:0)||guidePostedAt(b)-guidePostedAt(a)||String(b.id).localeCompare(String(a.id));
   async function applyReaction(o,reaction){
     reactionRevision++;
     reactionRevisions.set(o.id,reactionRevision);
-    o.likeCount=Math.max(0,Number(reaction.likeCount)||0);o.likedByMe=!!reaction.likedByMe;
+    o.likeCount=Math.max(0,Number(reaction.likeCount)||0);o.likedByMe=!!reaction.likedByMe;if('oshi' in reaction)o.oshi=!!reaction.oshi;
     if(reaction.createdAt)o.postedAt=Number(reaction.createdAt);
     await dbPutObservation(o);renderBook();renderMapPins();
   }
@@ -1136,7 +1139,7 @@
     try{
       const response=await serverRequest('/api/v1/observations/reactions/summary');if(communitySession?.token!==token)return;
       const byId=new Map(response.reactions.map(reaction=>[reaction.id,reaction]));
-      for(const o of observations){const reaction=byId.get(o.id);if(!reaction||(reactionRevisions.get(o.id)||0)>revision)continue;o.likeCount=Math.max(0,Number(reaction.likeCount)||0);o.likedByMe=!!reaction.likedByMe;o.postedAt=Number(reaction.createdAt)||o.postedAt;await dbPutObservation(o);}
+      for(const o of observations){const reaction=byId.get(o.id);if(!reaction||(reactionRevisions.get(o.id)||0)>revision)continue;o.likeCount=Math.max(0,Number(reaction.likeCount)||0);o.likedByMe=!!reaction.likedByMe;if('oshi' in reaction)o.oshi=!!reaction.oshi;o.postedAt=Number(reaction.createdAt)||o.postedAt;await dbPutObservation(o);}
       renderBook();renderMapPins();
     }catch{}finally{reactionRefreshPending=false;}
   }
@@ -1161,6 +1164,35 @@
       finally{state.busy=false;render();}
     }
     render();load('GET');
+  }
+  // ---- 推し写真：自分の記録にはいいねできない代わりに、☆で「推す」。並べ方で、いいねの次に優先する ----
+  // サーバーにある記録（共有したことのある記録）はサーバーにも保存し、ほかの人の並べ方にも効くようにする
+  function attachObservationOshi(o){
+    const frame=$('#modal-root .detail-photo');if(!frame)return;
+    const own=isOwnObservation(o)||(!o.owner?.accountId&&!o.isShared);
+    if(!own&&!o.oshi)return;
+    const root=document.createElement('section');root.className='observation-oshi';
+    // いいねのボタンがあるときは、その左に並べる
+    if($('.observation-likes',frame))root.classList.add('beside-likes');
+    frame.append(root);
+    const token=communitySession?.token;let busy=false;
+    function render(){
+      if(!own){root.innerHTML='<span class="oshi-button oshi-badge" role="img" aria-label="投稿した人の推し写真" title="投稿した人の推し写真"><span class="oshi-symbol" aria-hidden="true">★</span><span class="oshi-label" aria-hidden="true">推し</span></span>';return;}
+      const label=o.oshi?'推し写真です。タップして推すのをやめる':'タップしてこの写真を推す';
+      root.innerHTML=`<button type="button" class="oshi-button" aria-pressed="${!!o.oshi}" aria-label="${label}" title="${label}"${busy?' disabled':''}><span class="oshi-symbol" aria-hidden="true">${o.oshi?'★':'☆'}</span><span class="oshi-label" aria-hidden="true">${o.oshi?'推し':'推す'}</span></button>`;
+      $('.oshi-button',root).onclick=toggle;
+    }
+    async function toggle(){
+      if(busy)return;const next=!o.oshi;busy=true;render();
+      try{
+        if(o.owner?.accountId){const response=await serverRequest('/api/v1/observations/'+encodeURIComponent(o.id)+'/oshi',{method:next?'PUT':'DELETE'});if(communitySession?.token!==token)return;o.oshi=!!response.reaction?.oshi;}
+        else o.oshi=next;
+        await dbPutObservation(o);renderBook();renderMapPins();
+        notify(o.oshi?'推し写真にしました':'推すのをやめました');
+      }catch(error){notify(error.message||'推しを変更できませんでした');}
+      finally{busy=false;if(root.isConnected)render();}
+    }
+    render();
   }
   function commentThreads(comments){
     const sorted=[...comments].sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id)),ids=new Set(sorted.map(c=>c.id)),children=new Map();
@@ -1245,7 +1277,7 @@
     const tags=[];for(const[groupId,names]of Object.entries(remote.tagValues||{}))for(const name of names||[])tags.push({groupId,name});
     separateSharedGroups();mergeRemoteGroups(remote);
     const keepExact=remote.locationPrivate&&prior?.locationPrivate&&remote.owner?.accountId===communitySession.accountId;
-    const item={...(prior||{}),id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,place:keepExact?prior.place:remote.place||'',locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',speciesRelation:relationCode(remote.speciesRelation),genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:true,owner:remote.owner,localAccountId:remote.owner?.accountId};
+    const item={...(prior||{}),id,name:remote.name,photo:photos[0],photos,date:remote.dateMillis,postedAt:remote.createdAt||prior?.postedAt||remote.dateMillis,likeCount:remote.likeCount||0,likedByMe:!!remote.likedByMe,oshi:'oshi' in remote?!!remote.oshi:!!prior?.oshi,lat:keepExact?prior.lat:remote.latitude,lng:keepExact?prior.lng:remote.longitude,place:keepExact?prior.place:remote.place||'',locationPrivate:!!remote.locationPrivate,prefecture:remote.prefecture||'',comment:remote.comment||'',category:categoryLabel(remote.category),species:remote.species||'',scientificName:remote.speciesScientificName||'',speciesRelation:relationCode(remote.speciesRelation),genus:remote.genus||'',family:remote.family||'',order:remote.order||'',tags,mapId:prior?.mapId||'japan',isShared:true,owner:remote.owner,localAccountId:remote.owner?.accountId};
     await dbPutObservation(item);await dbSet('groups',groups);await dbSet('shared-groups',sharedGroups);const index=observations.findIndex(o=>o.id===id);if(index<0)observations.push(item);else observations[index]=item;
     if(beforeOpen)await beforeOpen();
     if(!root.isConnected||communitySession?.token!==token)return;

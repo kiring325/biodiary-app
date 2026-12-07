@@ -42,7 +42,8 @@
 | `GET` / `POST /api/v1/observations/{id}/comments` | コメント・返信 |
 | `PATCH` / `DELETE /api/v1/observations/{id}/comments/{commentId}` | 自分のコメントの編集・削除 |
 | `GET` / `PUT` / `DELETE /api/v1/observations/{id}/likes` | いいね |
-| `GET /api/v1/observations/reactions/summary` | 共有投稿のいいね数の一覧 |
+| `PUT` / `DELETE /api/v1/observations/{id}/oshi` | 推し写真（持ち主だけ。通知は出さない） |
+| `GET /api/v1/observations/reactions/summary` | 共有投稿のいいね数と推しの一覧 |
 | `GET /api/v1/notifications`、`PATCH /api/v1/notifications/read` | 通知（運営からのお知らせを含む）の取得と既読 |
 | `GET` / `POST /api/v1/survey-spots` | 定点調査の地点の一覧と登録（自分の地点だけ） |
 | `PATCH` / `DELETE /api/v1/survey-spots/{id}` | 地点の名前・メモ・位置の変更と削除 |
@@ -84,6 +85,7 @@ python3 -m unittest discover -s tests
 | `tests/test_read_only.py` | 見学専用アカウントが閲覧だけでき、書き込みは拒否されること |
 | `tests/test_announcements.py` | お知らせが送り先のメンバーだけに届き、メンバーごとに既読にできること |
 | `tests/test_survey_spots.py` | 定点調査の地点の作成・変更・記録の出し入れ・削除と、持ち主以外から見えないこと |
+| `tests/test_oshi.py` | 推し写真を持ち主だけが付け外しでき、記録・いいね・まとめの応答に出ること |
 
 ## 構成ファイル
 

@@ -223,6 +223,9 @@ def initialize_database() -> None:
         observation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(observations)")}
         if "extra_photos_json" not in observation_columns:
             connection.execute("ALTER TABLE observations ADD COLUMN extra_photos_json TEXT NOT NULL DEFAULT '[]'")
+        # 推し写真：持ち主が自分の記録に付ける印（自分の記録にはいいねできない代わり）。1 なら推し
+        if "oshi" not in observation_columns:
+            connection.execute("ALTER TABLE observations ADD COLUMN oshi INTEGER NOT NULL DEFAULT 0")
         comment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(observation_comments)")}
         if "edited_at" not in comment_columns:
             connection.execute("ALTER TABLE observation_comments ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
@@ -431,6 +434,8 @@ def signed_request_allowed(account: sqlite3.Row) -> bool:
         return method == "GET"
     if re.fullmatch(r"/api/v1/observations/[A-Za-z0-9_-]{1,80}/likes", path):
         return method in ("GET", "PUT", "DELETE")
+    if re.fullmatch(r"/api/v1/observations/[A-Za-z0-9_-]{1,80}/oshi", path):
+        return method in ("PUT", "DELETE")
     return False
 
 
@@ -673,7 +678,7 @@ def like_state(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
     stats = connection.execute("SELECT COUNT(*) AS count, COALESCE(MAX(account_id = ?), 0) AS liked "
                                "FROM observation_likes WHERE observation_id = ?", (actor_id, row["id"])).fetchone()
     return {"id": row["id"], "likeCount": stats["count"], "likedByMe": bool(stats["liked"]),
-            "createdAt": row["created_at"] * 1000}
+            "oshi": bool(row["oshi"]), "createdAt": row["created_at"] * 1000}
 
 
 def observation_json(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
@@ -960,6 +965,9 @@ def observations():
     shared = payload.get("shared", False)
     if not isinstance(shared, bool):
         return json_error("共有設定の形式が正しくありません", 400)
+    oshi = payload.get("oshi", False)
+    if not isinstance(oshi, bool):
+        return json_error("推しの形式が正しくありません", 400)
     try:
         photos = save_observation_photos(payload, required=True)
     except ValueError as error:
@@ -968,9 +976,9 @@ def observations():
     now = int(time.time())
     try:
         connection.execute(
-            """INSERT INTO observations(id, owner_id, data_json, photo_filename, photo_mime, shared, created_at, updated_at, extra_photos_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (metadata["id"], g.account["id"], json.dumps(metadata, ensure_ascii=False, allow_nan=False), filename, mime, int(shared), now, now, json.dumps(photos[1:])),
+            """INSERT INTO observations(id, owner_id, data_json, photo_filename, photo_mime, shared, created_at, updated_at, extra_photos_json, oshi)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (metadata["id"], g.account["id"], json.dumps(metadata, ensure_ascii=False, allow_nan=False), filename, mime, int(shared), now, now, json.dumps(photos[1:]), int(oshi)),
         )
         connection.commit()
     except sqlite3.IntegrityError:
@@ -1004,6 +1012,10 @@ def observation_detail(observation_id: str):
     shared = payload.get("shared", bool(row["shared"]))
     if not isinstance(shared, bool):
         return json_error("共有設定の形式が正しくありません", 400)
+    # 推しを送ってこない古いアプリのときは、今の推しをそのまま残す
+    oshi = payload.get("oshi", bool(row["oshi"]))
+    if not isinstance(oshi, bool):
+        return json_error("推しの形式が正しくありません", 400)
     if metadata["locationPrivate"] and upload is None:
         return json_error("場所を非公開にする場合は位置情報を除いた写真を再送信してください", 400)
     old_photos = row_photos(row)
@@ -1023,10 +1035,10 @@ def observation_detail(observation_id: str):
     now = max(int(time.time()), row["updated_at"] + 1)
     try:
         connection.execute(
-            """UPDATE observations SET data_json = ?, photo_filename = ?, photo_mime = ?, shared = ?, updated_at = ?, extra_photos_json = ?
+            """UPDATE observations SET data_json = ?, photo_filename = ?, photo_mime = ?, shared = ?, updated_at = ?, extra_photos_json = ?, oshi = ?
                WHERE id = ? AND owner_id = ?""",
             (json.dumps(metadata, ensure_ascii=False, allow_nan=False), filename, mime, int(shared), now,
-             json.dumps(effective_photos[1:]), observation_id, g.account["id"]),
+             json.dumps(effective_photos[1:]), int(oshi), observation_id, g.account["id"]),
         )
         connection.commit()
     except Exception:
@@ -1281,12 +1293,12 @@ def member_observations(account_code: str):
 def reaction_summary():
     if not g.account["community_joined"]:
         abort(403)
-    rows = get_db().execute("""SELECT o.id, o.created_at, COUNT(l.account_id) AS count,
+    rows = get_db().execute("""SELECT o.id, o.created_at, o.oshi, COUNT(l.account_id) AS count,
         COALESCE(MAX(l.account_id = ?), 0) AS liked FROM observations o
         LEFT JOIN observation_likes l ON l.observation_id = o.id WHERE """ + shared_in_my_community("o") + """
         GROUP BY o.id""", (g.account["id"], my_community())).fetchall()
     return jsonify(reactions=[{"id": row["id"], "likeCount": row["count"], "likedByMe": bool(row["liked"]),
-                               "createdAt": row["created_at"] * 1000} for row in rows])
+                               "oshi": bool(row["oshi"]), "createdAt": row["created_at"] * 1000} for row in rows])
 
 
 @app.route("/api/v1/observations/<observation_id>/likes", methods=["GET", "PUT", "DELETE"])
@@ -1308,6 +1320,23 @@ def observation_likes(observation_id: str):
         connection.execute("DELETE FROM notifications WHERE event_key = ? AND actor_id = ?",
                            ("like:" + observation_id + ":" + g.account["id"], g.account["id"]))
         connection.commit()
+    return jsonify(reaction=like_state(connection, row))
+
+
+# 推し写真：持ち主だけが、自分の記録に付けたり外したりできる。共有していない記録にも付けられる
+# （並べ方にだけ使い、通知は出さない。いいねの数は変わらない）
+@app.route("/api/v1/observations/<observation_id>/oshi", methods=["PUT", "DELETE"])
+@require_account
+def observation_oshi(observation_id: str):
+    connection = get_db()
+    row = connection.execute("SELECT * FROM observations WHERE id = ?", (observation_id,)).fetchone()
+    if row is None or not visible_to_me(row):
+        return json_error("観察記録が見つかりません", 404)
+    if row["owner_id"] != g.account["id"]:
+        return json_error("推しは自分の記録にだけ付けられます", 403)
+    connection.execute("UPDATE observations SET oshi = ? WHERE id = ?", (int(request.method == "PUT"), observation_id))
+    connection.commit()
+    row = connection.execute("SELECT * FROM observations WHERE id = ?", (observation_id,)).fetchone()
     return jsonify(reaction=like_state(connection, row))
 
 

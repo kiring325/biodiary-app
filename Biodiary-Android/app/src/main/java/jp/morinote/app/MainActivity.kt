@@ -550,7 +550,9 @@ private fun NatureAlbumApp() {
                 visibleObservations,
                 latitude = { it.mapPoint().latitude },
                 longitude = { it.mapPoint().longitude },
+                // いいねの多いもの → 推し写真 → 新しいもの
                 priority = compareByDescending<Observation> { it.likeCount }
+                    .thenByDescending { it.oshi }
                     .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
                     .thenBy { it.id },
             ).map { cluster ->
@@ -1127,7 +1129,8 @@ private fun NatureAlbumApp() {
             val byId = (0 until summary.length()).mapNotNull { summary.optJSONObject(it) }.associateBy { it.optString("id") }
             val updates = observations.map { item ->
                 byId[item.id]?.takeIf { (reactionRevisions[item.id] ?: 0L) <= revision }?.let { reaction -> item.copy(likeCount = reaction.optInt("likeCount").coerceAtLeast(0),
-                    likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", item.postedAt)) } ?: item
+                    likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", item.postedAt),
+                    oshi = if (reaction.has("oshi")) reaction.optBoolean("oshi") else item.oshi) } ?: item
             }
             observations.clear(); observations.addAll(updates)
             ObservationStore.replaceAll(context, updates)
@@ -1176,6 +1179,7 @@ private fun NatureAlbumApp() {
             val creature = observation.creatureKey()
             val related = (if (creature.isEmpty()) listOf(observation) else accountObservations.filter { it.creatureKey() == creature })
                 .sortedWith(compareByDescending<Observation> { if (it.isShared) it.likeCount else 0 }
+                    .thenByDescending { it.oshi }
                     .thenByDescending { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }
                     .thenByDescending { it.id })
             androidx.compose.runtime.key(observation.id) {
@@ -1191,7 +1195,16 @@ private fun NatureAlbumApp() {
                     val index = observations.indexOfFirst { it.id == observation.id }
                     if (index >= 0) {
                         val updated = observations[index].copy(likeCount = reaction.optInt("likeCount").coerceAtLeast(0),
-                            likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", observations[index].postedAt))
+                            likedByMe = reaction.optBoolean("likedByMe"), postedAt = reaction.optLong("createdAt", observations[index].postedAt),
+                            oshi = if (reaction.has("oshi")) reaction.optBoolean("oshi") else observations[index].oshi)
+                        observations[index] = updated
+                        scope.launch { ObservationStore.update(context, updated) }
+                    }
+                },
+                onOshiChanged = { oshi ->
+                    val index = observations.indexOfFirst { it.id == observation.id }
+                    if (index >= 0) {
+                        val updated = observations[index].copy(oshi = oshi)
                         observations[index] = updated
                         scope.launch { ObservationStore.update(context, updated) }
                     }
@@ -1648,6 +1661,7 @@ private fun ObservationDetailDialog(
     session: BiodiarySession?,
     onProfileClick: (String) -> Unit,
     onReactionChanged: (JSONObject) -> Unit,
+    onOshiChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onShowMap: () -> Unit,
     onSurvey: (() -> Unit)? = null,
@@ -1709,6 +1723,10 @@ private fun ObservationDetailDialog(
                         Text("この写真は未取得です。共有記録を同期してください。", modifier = Modifier.align(Alignment.Center).padding(16.dp))
                     }
                     ObservationLikes(observation, session, onReactionChanged, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                    // 推し（☆）は写真の右下。いいねのボタンがあるときは、その左に並べる
+                    val likesShown = observation.isShared && observation.ownerAccountId.isNotBlank() && session?.communityMember == true
+                    ObservationOshi(observation, session, ownAccountId, onOshiChanged,
+                        Modifier.align(Alignment.BottomEnd).padding(end = if (likesShown) 72.dp else 8.dp, bottom = 8.dp))
                 }
                 if (observation.photoPaths.size > 1) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -1808,7 +1826,9 @@ private fun CatalogScreen(
         CatalogEntry(
             name = if (key.second.isEmpty()) "名前未入力" else records.groupingBy { it.bookLabel() }.eachCount().entries
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key,
+            // 代表写真：いいねの多いもの → 推し写真 → 新しいもの
             representative = records.maxWith(compareBy<Observation> { if (it.isShared) it.likeCount else 0 }
+                .thenBy { it.oshi }
                 .thenBy { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis }.thenBy { it.id }),
             newestAt = records.maxOf { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis },
             oldestAt = records.minOf { it.postedAt.takeIf { time -> time > 0 } ?: it.dateMillis },
@@ -2602,6 +2622,7 @@ private fun ObservationEditor(
                             postedAt = original?.postedAt ?: System.currentTimeMillis(),
                             likeCount = original?.likeCount ?: 0,
                             likedByMe = original?.likedByMe ?: false,
+                            oshi = original?.oshi ?: false,
                             ownerAccountId = original?.ownerAccountId.orEmpty(),
                             ownerLoginName = original?.ownerLoginName.orEmpty(),
                             locationPrivate = locationPrivate,
