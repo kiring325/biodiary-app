@@ -354,3 +354,14 @@ body.map-mode{overflow:hidden}
 .survey-delete{margin-top:14px}
 .survey-actions{margin:4px 0 16px}
 .sg-year{box-shadow:4px 0 0 #181a14}
+/* 地図の上の調査の地点：金色の輪と、その下に地点の名前 */
+.survey-map-spot{background:none;border:0}
+.survey-map-ring{position:absolute;inset:0;box-sizing:border-box;border-radius:50%;border:3px solid var(--gold);background:radial-gradient(circle,var(--gold) 0 4px,#29301ad9 5px);box-shadow:0 0 0 2px #29301a,0 2px 7px #0008}
+.survey-map-label{position:absolute;top:33px;left:50%;transform:translateX(-50%);max-width:140px;padding:2px 8px;border-radius:9px;background:#29301ae6;color:var(--gold);font-size:11px;font-weight:700;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 4px #0008;pointer-events:none}
+.survey-map-spot.is-focused .survey-map-ring{animation:survey-map-pulse .9s ease-out 3}
+@keyframes survey-map-pulse{0%{box-shadow:0 0 0 2px #29301a,0 0 0 0 #d9d917cc}100%{box-shadow:0 0 0 2px #29301a,0 0 0 18px #d9d91700}}
+.survey-map-summary{margin-top:0}
+.survey-map-photos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0 4px}
+.survey-map-photo{position:relative;padding:0;border:1px solid #ffffff20;border-radius:10px;overflow:hidden;background:#29301a;aspect-ratio:1;cursor:pointer}
+.survey-map-photo img{display:block;width:100%;height:100%;object-fit:cover}
+.survey-map-photo small{position:absolute;left:3px;bottom:3px;padding:0 5px;border-radius:7px;background:#181a14cc;color:#fff;font-size:10px;line-height:16px}

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,7 @@ internal typealias SurveyLocationPicker = @Composable (center: Pair<Double, Doub
 internal fun Observation.ownedBy(accountId: String) = accountId.isNotBlank() && ownerAccountId.ifBlank { localAccountId } == accountId
 
 private fun surveyDate(millis: Long) = SimpleDateFormat("yyyy年M月d日", Locale.JAPAN).format(Date(millis))
+private fun shortSurveyDate(millis: Long) = SimpleDateFormat("M/d", Locale.JAPAN).format(Date(millis))
 private fun surveyDateTime(millis: Long) = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.JAPAN).format(Date(millis))
 
 // 調査（定点調査）：地点の一覧と、地点ごとの年×月の写真の表
@@ -83,11 +85,15 @@ internal fun SurveyScreen(
     observations: List<Observation>,
     ownAccountId: String,
     onOpen: (String) -> Unit,
-    onShowOnMap: (Double, Double) -> Unit,
+    onShowOnMap: (SurveySpot) -> Unit,
     locationPicker: SurveyLocationPicker,
+    // 地図の地点のまとめから「地点のページを開く」を押したとき、その地点を開く
+    openRequest: String? = null,
+    onOpenRequestHandled: () -> Unit = {},
 ) {
     LaunchedEffect(state) { if (!state.loaded) state.refresh() }
     var openId by rememberSaveable(state) { mutableStateOf<String?>(null) }
+    LaunchedEffect(openRequest) { if (openRequest != null) { openId = openRequest; onOpenRequestHandled() } }
     var editing by remember { mutableStateOf<SurveySpot?>(null) }
     var creating by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<SurveySpot?>(null) }
@@ -166,7 +172,7 @@ internal fun SurveyScreen(
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(colors = readableButtonColors(), onClick = { picking = open }) { Text("＋ 記録を入れる") }
                 if (open.latitude != null && open.longitude != null) {
-                    OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { onShowOnMap(open.latitude, open.longitude) }) { Text("地図で見る") }
+                    OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { onShowOnMap(open) }) { Text("地図で見る") }
                 }
             }
             Text("${records.size}件の記録。行が年、列が月です。写真を押すと、その月の記録を開きます。", style = MaterialTheme.typography.bodySmall, color = Color.White)
@@ -198,6 +204,61 @@ internal fun SurveyScreen(
             confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = { monthRecords = null }) { Text("閉じる") } },
         )
     }
+}
+
+// 地図で地点を押したとき：記録の数・最新の日・最近の写真と、地点のページへのボタン
+@Composable
+internal fun SurveySpotSummaryDialog(
+    state: SurveyState,
+    spot: SurveySpot,
+    observations: List<Observation>,
+    ownAccountId: String,
+    onOpenRecord: (String) -> Unit,
+    onOpenSpot: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var picking by remember { mutableStateOf(false) }
+    val byId = remember(observations) { observations.associateBy { it.id } }
+    val records = spot.observationIds.mapNotNull { byId[it] }.sortedBy { it.dateMillis }
+    val last = records.lastOrNull()
+    if (picking) {
+        SurveyPickerDialog(state, spot, observations.filter { it.ownedBy(ownAccountId) && it.id !in spot.observationIds }) { picking = false }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(spot.name) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Text("調査の地点 · ${records.size}件の記録" + (last?.let { " · 最新 ${surveyDate(it.dateMillis)}" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall)
+                if (spot.memo.isNotBlank()) Text(spot.memo, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                Spacer(Modifier.height(10.dp))
+                if (records.isEmpty()) Text("まだ記録が入っていません。", style = MaterialTheme.typography.bodySmall)
+                // 最近の写真（新しい順に8枚まで）。4枚ずつ並べる
+                records.takeLast(8).reversed().chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                        row.forEach { record ->
+                            Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF29301A))
+                                .clickable { onOpenRecord(record.id) }
+                                .semantics { contentDescription = "${record.displayName}（${surveyDate(record.dateMillis)}）を開く" }) {
+                                AsyncImage(model = File(record.photoPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                Text(shortSurveyDate(record.dateMillis), color = Color.White, fontSize = 10.sp,
+                                    modifier = Modifier.align(Alignment.BottomStart).padding(3.dp)
+                                        .background(Color(0xCC181A14), RoundedCornerShape(7.dp)).padding(horizontal = 5.dp))
+                            }
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { picking = true }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Text("＋ 記録を入れる")
+                }
+            }
+        },
+        confirmButton = { Button(colors = readableButtonColors(), onClick = onOpenSpot) { Text("地点のページを開く") } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる") } },
+    )
 }
 
 // 行が年・列が月の表。年の欄は左に止めて、月だけ横に送る。最初は今の月が見えるところまで送っておく

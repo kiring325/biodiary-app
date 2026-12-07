@@ -297,6 +297,10 @@ private fun NatureAlbumApp() {
     var observationMapCenter by remember { mutableStateOf(GeoPoint(36.2, 138.25)) }
     var observationMapZoom by remember { mutableStateOf(5.15f) }
     var observationMapFocusRequest by remember { mutableStateOf(0L) }
+    var surveyMapFocus by remember { mutableStateOf<SurveyMapFocus?>(null) }
+    // 地図で押した調査の地点（まとめを出す）と、調査の画面で開いてほしい地点
+    var mapSurveySpotId by remember { mutableStateOf<String?>(null) }
+    var surveyOpenRequest by remember { mutableStateOf<String?>(null) }
     var pendingPhoto by remember { mutableStateOf<Uri?>(null) }
     var photoToCrop by remember { mutableStateOf<Uri?>(null) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -516,6 +520,10 @@ private fun NatureAlbumApp() {
     }
     val surveyState = rememberSurveyState(serverSession)
     var surveyRecordId by remember { mutableStateOf<String?>(null) }
+    // 地図にも地点を出すので、調査の画面を開く前から読んでおく（読めなければ端末に残した地点を出す）
+    LaunchedEffect(surveyState) { surveyState?.let { if (!it.loaded) it.refresh() } }
+    // 地図を離れたら「地図で見る」の目立たせは終わり（次に地図を開いたときに、もう一度光らせない）
+    LaunchedEffect(selectedTab) { if (selectedTab != MainTab.MAP) surveyMapFocus = null }
     val surveyLocationPicker: SurveyLocationPicker = { center, selected, onPick ->
         OsmMap(
             modifier = Modifier.fillMaxSize(),
@@ -617,13 +625,20 @@ private fun NatureAlbumApp() {
             } else if (selectedTab == MainTab.SURVEY && surveyState != null) {
                 SurveyScreen(surveyState, accountObservations, serverSession?.accountId.orEmpty(),
                     onOpen = { id -> detailId = id },
-                    onShowOnMap = { lat, lng ->
-                        observationMapCenter = GeoPoint(lat, lng)
-                        observationMapZoom = 16f
-                        observationMapFocusRequest += 1
-                        selectedTab = MainTab.MAP
+                    onShowOnMap = { spot ->
+                        val lat = spot.latitude
+                        val lng = spot.longitude
+                        if (lat != null && lng != null) {
+                            observationMapCenter = GeoPoint(lat, lng)
+                            observationMapZoom = 16f
+                            observationMapFocusRequest += 1
+                            surveyMapFocus = SurveyMapFocus(spot.id, observationMapFocusRequest)
+                            selectedTab = MainTab.MAP
+                        }
                     },
                     locationPicker = surveyLocationPicker,
+                    openRequest = surveyOpenRequest,
+                    onOpenRequestHandled = { surveyOpenRequest = null },
                 )
             } else if (selectedTab == MainTab.CALENDAR && serverSession != null) {
                 CalendarScreen(accountObservations, serverSession?.accountId.orEmpty()) { id -> detailId = id }
@@ -749,6 +764,9 @@ private fun NatureAlbumApp() {
                     selectedPinId = selectedRecord?.id,
                     insets = mapInsets,
                     revealRequest = mapRevealRequest,
+                    surveySpots = surveyState?.spots?.toList().orEmpty(),
+                    onSurveySpotTap = { id -> mapSurveySpotId = id },
+                    surveyFocus = surveyMapFocus,
                 )
                 if (accountObservations.isEmpty()) {
                     Card(
@@ -1200,6 +1218,14 @@ private fun NatureAlbumApp() {
             )
             }
         }
+    }
+
+    mapSurveySpotId?.let { id ->
+        val spot = surveyState?.spots?.firstOrNull { it.id == id }
+        if (spot != null && surveyState != null) SurveySpotSummaryDialog(surveyState, spot, accountObservations, serverSession?.accountId.orEmpty(),
+            onOpenRecord = { recordId -> mapSurveySpotId = null; detailId = recordId },
+            onOpenSpot = { mapSurveySpotId = null; surveyOpenRequest = spot.id; selectedTab = MainTab.SURVEY },
+            onDismiss = { mapSurveySpotId = null })
     }
 
     surveyRecordId?.let { id ->
@@ -2722,8 +2748,13 @@ private fun OsmMap(
     selectedPinId: String? = null,
     insets: MapInsets = MapInsets(),
     revealRequest: MapReveal? = null,
+    // 調査の地点（位置のあるものだけ出す）と、押したとき。surveyFocus は「地図で見る」で目立たせる地点
+    surveySpots: List<SurveySpot> = emptyList(),
+    onSurveySpotTap: (String) -> Unit = {},
+    surveyFocus: SurveyMapFocus? = null,
 ) {
     val context = LocalContext.current
+    val latestOnSurveySpotTap by rememberUpdatedState(onSurveySpotTap)
     val latestOnMapTap by rememberUpdatedState(onMapTap)
     val latestOnPinTap by rememberUpdatedState(onPinTap)
     val latestOnPinOwnerTap by rememberUpdatedState(onPinOwnerTap)
@@ -2768,6 +2799,7 @@ private fun OsmMap(
                 }
                 @JavascriptInterface fun onPinTap(id: String) { mainHandler.post { latestOnPinTap(id) } }
                 @JavascriptInterface fun onPinOwnerTap(id: String) { mainHandler.post { latestOnPinOwnerTap(id) } }
+                @JavascriptInterface fun onSurveySpotTap(id: String) { mainHandler.post { latestOnSurveySpotTap(id) } }
             }, "Biodiary")
             val assetLoader = WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
@@ -2853,6 +2885,24 @@ private fun OsmMap(
             }.toString()
             webView.evaluateJavascript("window.moriSetPins(JSON.parse(${org.json.JSONObject.quote(json)}));", null)
         }
+    }
+    // 地点の印は写真のピンのあとに描く。「地図で見る」で目立たせるのは、印を描いたあと
+    LaunchedEffect(webView, mapReady, surveySpots) {
+        if (mapReady) {
+            val json = org.json.JSONArray().apply {
+                surveySpots.forEach { spot ->
+                    val lat = spot.latitude ?: return@forEach
+                    val lng = spot.longitude ?: return@forEach
+                    put(org.json.JSONObject().apply { put("id", spot.id); put("name", spot.name); put("lat", lat); put("lng", lng) })
+                }
+            }.toString()
+            webView.evaluateJavascript("window.moriSetSurveySpots && window.moriSetSurveySpots(JSON.parse(${org.json.JSONObject.quote(json)}));", null)
+        }
+    }
+    LaunchedEffect(webView, mapReady, surveyFocus) {
+        val focus = surveyFocus
+        if (mapReady && focus != null) webView.evaluateJavascript(
+            "window.moriFocusSurveySpot && window.moriFocusSurveySpot(${org.json.JSONObject.quote(focus.spotId)});", null)
     }
     LaunchedEffect(webView, mapReady, selectedPinId) {
         if (mapReady) webView.evaluateJavascript("window.moriSelectPin && window.moriSelectPin(${org.json.JSONObject.quote(selectedPinId.orEmpty())});", null)
@@ -2946,6 +2996,8 @@ private data class MapPin(
     // まとめたピンに入っている記録（先頭が写真に出る記録）と、投稿した人（2人以上のときだけ）
     val memberIds: List<String> = listOf(id), val owners: List<PinOwner> = emptyList(),
 )
+// 「地図で見る」で目立たせる地点。同じ地点を続けて選んでも目立たせ直せるよう、毎回の番号を持つ
+private data class SurveyMapFocus(val spotId: String, val request: Long)
 private data class PinOwner(val avatarDataUrl: String?, val initial: String)
 private data class PhotoMetadata(val dateMillis: Long, val location: GeoPoint?)
 
