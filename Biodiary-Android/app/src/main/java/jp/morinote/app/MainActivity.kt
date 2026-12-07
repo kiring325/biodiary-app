@@ -86,9 +86,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -140,13 +137,12 @@ import java.util.UUID
 private val Forest = Color(0xFF203620)
 private val Paper = Color(0xFF203620)
 private val PanelGreen = Color(0xFF3B663B)
-private val NavigationOlive = Color(0xFF232916)
 private val ObservationDark = Color(0xFF141611)
 private val DialogBackground = Color(0xFF121A00)
 private val CardText = Color(0xFFD9D917)
 private val MutedWhite = Color.White
 
-private enum class MainTab { MAP, ENCYCLOPEDIA, COMMUNITY, PERSONAL }
+private enum class MainTab { MAP, CALENDAR, ENCYCLOPEDIA, SURVEY, COMMUNITY, PERSONAL }
 private enum class CatalogSort(val label: String) {
     NEWEST("新しい順"), NAME("あいうえお順"), OLDEST("古い順")
 }
@@ -518,6 +514,18 @@ private fun NatureAlbumApp() {
             values.isEmpty() || values.any { matchesGroup(observation, group, it) }
         }
     }
+    val surveyState = rememberSurveyState(serverSession)
+    var surveyRecordId by remember { mutableStateOf<String?>(null) }
+    val surveyLocationPicker: SurveyLocationPicker = { center, selected, onPick ->
+        OsmMap(
+            modifier = Modifier.fillMaxSize(),
+            initialCenter = center?.let { GeoPoint(it.first, it.second) } ?: GeoPoint(36.2, 138.25),
+            initialZoom = if (center != null) 14f else 5.2f,
+            pins = selected?.let { listOf(MapPin("survey-spot", it.first, it.second, "#D9D917", null)) }.orEmpty(),
+            onMapTap = { onPick(it.latitude, it.longitude) },
+            onPinTap = {},
+        )
+    }
     var mapPins by remember { mutableStateOf<List<MapPin>>(emptyList()) }
     LaunchedEffect(visibleObservations, communityMembers.toList()) {
         val members = communityMembers.toList()
@@ -577,40 +585,15 @@ private fun NatureAlbumApp() {
         }, colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = PanelGreen, titleContentColor = Color.White))
     }, bottomBar = {
         if (serverSession != null) {
-        NavigationBar(containerColor = NavigationOlive, contentColor = Color.White) {
-            val navigationItemColors = NavigationBarItemDefaults.colors(
-                // ブラウザ版と同じく、選んでいる項目は黄色、ほかは薄い白
-                selectedIconColor = CardText,
-                selectedTextColor = CardText,
-                unselectedIconColor = Color(0xFFDBE2D5),
-                unselectedTextColor = Color(0xFFDBE2D5),
-                indicatorColor = Color.White.copy(alpha = .14f),
-            )
-            NavigationBarItem(
-                selected = selectedTab == MainTab.MAP,
-                onClick = { selectedTab = MainTab.MAP },
-                colors = navigationItemColors,
-                icon = { Icon(NavIcons.Map, contentDescription = null) }, label = { Text("地図") },
-            )
-            NavigationBarItem(
-                selected = selectedTab == MainTab.ENCYCLOPEDIA,
-                onClick = { selectedTab = MainTab.ENCYCLOPEDIA },
-                colors = navigationItemColors,
-                icon = { Icon(NavIcons.Book, contentDescription = null) }, label = { Text("図鑑") },
-            )
-            NavigationBarItem(
-                selected = selectedTab == MainTab.COMMUNITY,
-                onClick = { selectedTab = MainTab.COMMUNITY },
-                colors = navigationItemColors,
-                icon = { Icon(NavIcons.Community, contentDescription = null) }, label = { Text("コミュニティ") },
-            )
-            NavigationBarItem(
-                selected = selectedTab == MainTab.PERSONAL,
-                onClick = { selectedTab = MainTab.PERSONAL },
-                colors = navigationItemColors,
-                icon = { Icon(NavIcons.Account, contentDescription = null) }, label = { Text("アカウント") },
-            )
-        }
+        // 地図・カレンダー・図鑑・調査・コミュニティ・アカウント。狭い画面では横に送れる
+        ScrollableNavigationBar(listOf(
+            NavEntry("地図", NavIcons.Map, selectedTab == MainTab.MAP) { selectedTab = MainTab.MAP },
+            NavEntry("カレンダー", NavIcons.Calendar, selectedTab == MainTab.CALENDAR) { selectedTab = MainTab.CALENDAR },
+            NavEntry("図鑑", NavIcons.Book, selectedTab == MainTab.ENCYCLOPEDIA) { selectedTab = MainTab.ENCYCLOPEDIA },
+            NavEntry("調査", NavIcons.Survey, selectedTab == MainTab.SURVEY) { selectedTab = MainTab.SURVEY },
+            NavEntry("コミュニティ", NavIcons.Community, selectedTab == MainTab.COMMUNITY) { selectedTab = MainTab.COMMUNITY },
+            NavEntry("アカウント", NavIcons.Account, selectedTab == MainTab.PERSONAL) { selectedTab = MainTab.PERSONAL },
+        ))
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -631,6 +614,19 @@ private fun NatureAlbumApp() {
                     }) { id ->
                     detailId = id
                 }
+            } else if (selectedTab == MainTab.SURVEY && surveyState != null) {
+                SurveyScreen(surveyState, accountObservations, serverSession?.accountId.orEmpty(),
+                    onOpen = { id -> detailId = id },
+                    onShowOnMap = { lat, lng ->
+                        observationMapCenter = GeoPoint(lat, lng)
+                        observationMapZoom = 16f
+                        observationMapFocusRequest += 1
+                        selectedTab = MainTab.MAP
+                    },
+                    locationPicker = surveyLocationPicker,
+                )
+            } else if (selectedTab == MainTab.CALENDAR && serverSession != null) {
+                CalendarScreen(accountObservations, serverSession?.accountId.orEmpty()) { id -> detailId = id }
             } else if (selectedTab == MainTab.COMMUNITY) {
                 CommunityScreen(serverSession, communityMembers.toList(),
                     onProfileClick = { profileId = it },
@@ -1181,6 +1177,7 @@ private fun NatureAlbumApp() {
                     }
                 },
                 onDismiss = { detailId = null },
+                onSurvey = if (surveyState != null) ({ surveyRecordId = observation.id }) else null,
                 onShowMap = {
                     selectedGroupValues = selectedGroupValues.filter { (groupId, values) ->
                         val group = allFilterGroups.firstOrNull { it.id == groupId }
@@ -1201,6 +1198,12 @@ private fun NatureAlbumApp() {
             )
             }
         }
+    }
+
+    surveyRecordId?.let { id ->
+        val record = accountObservations.firstOrNull { it.id == id }
+        if (record != null && surveyState != null) SurveyChooseDialog(surveyState, record, accountObservations.filter { it.ownedBy(serverSession?.accountId.orEmpty()) },
+            surveyLocationPicker) { surveyRecordId = null }
     }
 
     profileId?.let { accountId ->
@@ -1619,6 +1622,7 @@ private fun ObservationDetailDialog(
     onReactionChanged: (JSONObject) -> Unit,
     onDismiss: () -> Unit,
     onShowMap: () -> Unit,
+    onSurvey: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var photoIndex by remember(observation.id, observation.photoPaths) { mutableStateOf(0) }
@@ -1708,6 +1712,12 @@ private fun ObservationDetailDialog(
                     val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${mapPoint.latitude},${mapPoint.longitude}")
                     context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("この地点をGoogleマップで確認") }
+                // 自分の記録は、定点調査の地点に入れられる
+                if (onSurvey != null && observation.ownedBy(ownAccountId)) {
+                    OutlinedButton(colors = readableOutlinedButtonColors(), onClick = onSurvey, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Text("調査の地点に入れる")
+                    }
+                }
                 ObservationComments(observation, session, members, onProfileClick)
             }
         },

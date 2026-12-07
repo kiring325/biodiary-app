@@ -133,6 +133,41 @@ object BiodiaryApi {
         members
     }
 
+    // ---- 定点調査の地点（ラズパイに保存する） ----
+    suspend fun surveySpots(session: BiodiarySession): List<SurveySpot> = withContext(Dispatchers.IO) {
+        val items = request(session.baseUrl, "/api/v1/survey-spots", token = session.token).optJSONArray("spots") ?: JSONArray()
+        (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::surveySpotFromJson) }
+    }
+
+    private fun surveySpotBody(name: String, memo: String, latitude: Double?, longitude: Double?) = JSONObject().apply {
+        put("name", name); put("memo", memo)
+        put("latitude", latitude ?: JSONObject.NULL); put("longitude", longitude ?: JSONObject.NULL)
+    }
+
+    suspend fun createSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val body = surveySpotBody(name, memo, latitude, longitude).put("id", id)
+            requireNotNull(surveySpotFromJson(request(session.baseUrl, "/api/v1/survey-spots", "POST", body, session.token).getJSONObject("spot")))
+        }
+
+    suspend fun updateSurveySpot(session: BiodiarySession, id: String, name: String, memo: String, latitude: Double?, longitude: Double?): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$id", "PATCH", surveySpotBody(name, memo, latitude, longitude), session.token)
+            requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
+        }
+
+    suspend fun deleteSurveySpot(session: BiodiarySession, id: String) = withContext(Dispatchers.IO) {
+        request(session.baseUrl, "/api/v1/survey-spots/$id", "DELETE", token = session.token)
+        Unit
+    }
+
+    // add が true なら地点に記録を入れ、false なら外す
+    suspend fun surveySpotRecord(session: BiodiarySession, spotId: String, observationId: String, add: Boolean): SurveySpot =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$spotId/records/$observationId", if (add) "PUT" else "DELETE", token = session.token)
+            requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
+        }
+
     suspend fun likes(session: BiodiarySession, observationId: String, method: String = "GET") = withContext(Dispatchers.IO) {
         require(method in listOf("GET", "PUT", "DELETE"))
         request(session.baseUrl, "/api/v1/observations/$observationId/likes", method, token = session.token).getJSONObject("reaction")
@@ -595,7 +630,7 @@ object BiodiaryApi {
         if (normalized.startsWith("http://", true) && !normalized.contains("localhost") && !normalized.contains("127.0.0.1")) {
             error("インターネット経由の接続には https:// が必要です")
         }
-        val onPi = token != null && (path.startsWith("/api/v1/tag-groups") || path.startsWith("/api/v1/observations") || path.startsWith("/api/v1/notifications") ||
+        val onPi = token != null && (path.startsWith("/api/v1/tag-groups") || path.startsWith("/api/v1/survey-spots") || path.startsWith("/api/v1/observations") || path.startsWith("/api/v1/notifications") ||
             path.substringBefore('?').matches(Regex("/api/v1/community/members/BD-[A-F0-9]{8,12}/observations")))
         val ticket = if (onPi) piTicket(normalized, token!!) else null
         val connection = (URL((ticket?.baseUrl?.trimEnd('/') ?: normalized) + path).openConnection() as HttpURLConnection).apply {
