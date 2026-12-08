@@ -99,6 +99,7 @@ internal fun SurveyScreen(
     var creating by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<SurveySpot?>(null) }
     var monthRecords by remember { mutableStateOf<Pair<String, List<Observation>>?>(null) }
+    var showMembers by remember { mutableStateOf(false) }
     val open = state.spots.firstOrNull { it.id == openId }
     BackHandler(open != null) { openId = null }
     val byId = remember(observations) { observations.associateBy { it.id } }
@@ -114,7 +115,7 @@ internal fun SurveyScreen(
                 Button(colors = readableButtonColors(), onClick = { creating = true }) { Text("＋ 地点を作る") }
             }
             Text(
-                "同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。",
+                "同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。コミュニティのメンバーを地点に招待すると、いっしょに記録できます。",
                 style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(vertical = 10.dp),
             )
             if (state.error.isNotBlank()) {
@@ -138,6 +139,7 @@ internal fun SurveyScreen(
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(spot.name, color = SurveyGold, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Text("${records.size}件の記録" + (last?.let { " · 最新 ${surveyDate(it.dateMillis)}" } ?: ""), fontSize = 11.sp, color = SurveyMuted)
+                            if (spot.shared) Text(spot.shareLine, fontSize = 11.sp, color = SurveyGold)
                             if (spot.memo.isNotBlank()) Text(spot.memo, fontSize = 11.sp, color = SurveyMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Text("›", color = SurveyMuted, fontSize = 24.sp)
@@ -167,9 +169,10 @@ internal fun SurveyScreen(
                     Text("SURVEY SPOT", style = MaterialTheme.typography.labelSmall, color = SurveyMuted)
                     Text(open.name, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { editing = open }) { Text("編集") }
+                if (open.isOwner) OutlinedButton(colors = readableOutlinedButtonColors(), onClick = { editing = open }) { Text("編集") }
             }
             if (open.memo.isNotBlank()) Text(open.memo, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(top = 6.dp))
+            SurveyMembersStrip(state, open) { showMembers = true }
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(colors = readableButtonColors(), onClick = { picking = open }) { Text("＋ 記録を入れる") }
                 if (open.latitude != null && open.longitude != null) {
@@ -192,6 +195,7 @@ internal fun SurveyScreen(
     picking?.let { spot ->
         SurveyPickerDialog(state, spot, observations.filter { it.ownedBy(ownAccountId) && it.id !in spot.observationIds }) { picking = null }
     }
+    if (showMembers && open != null) SurveyMembersDialog(state, open, observations, onLeft = { showMembers = false; openId = null }) { showMembers = false }
     monthRecords?.let { (label, items) ->
         AlertDialog(
             onDismissRequest = { monthRecords = null },
@@ -199,7 +203,7 @@ internal fun SurveyScreen(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     items.forEach { record ->
-                        RecordRow(record, subtitle = surveyDateTime(record.dateMillis)) { monthRecords = null; onOpen(record.id) }
+                        RecordRow(record, subtitle = surveyDateTime(record.dateMillis) + recorderSuffix(state, record)) { monthRecords = null; onOpen(record.id) }
                     }
                 }
             },
@@ -232,7 +236,7 @@ internal fun SurveySpotSummaryDialog(
         title = { Text(spot.name) },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                Text("調査の地点 · ${records.size}件の記録" + (last?.let { " · 最新 ${surveyDate(it.dateMillis)}" } ?: ""),
+                Text("調査の地点 · ${records.size}件の記録" + (last?.let { " · 最新 ${surveyDate(it.dateMillis)}" } ?: "") + (if (spot.shared) " · ${spot.shareLine}" else ""),
                     style = MaterialTheme.typography.bodySmall)
                 if (spot.memo.isNotBlank()) Text(spot.memo, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
@@ -438,12 +442,29 @@ private fun RecordRow(record: Observation, subtitle: String, leading: (@Composab
 
 // 記録を入れる：地点に位置があれば近い順、なければ新しい順。自分の記録だけ
 @Composable
-private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, candidates: List<Observation>, onDismiss: () -> Unit) {
+private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, allCandidates: List<Observation>, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    // メンバーのいる地点には共有できる記録だけ（インスタント投稿は共有できないので出さない）
+    val candidates = if (spot.shared) allCandidates.filterNot { it.instant } else allCandidates
+    var confirmShare by remember { mutableStateOf<List<Observation>?>(null) }
     var query by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf(setOf<String>()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    // share は先にコミュニティに共有する記録（メンバーのいる地点に入れるとき）
+    fun addChosen(share: List<Observation>) {
+        busy = true
+        scope.launch {
+            var current = spot
+            try {
+                if (share.isNotEmpty()) state.shareRecords(share)
+                chosen.forEach { id -> current = state.setRecord(current, id, add = true) }
+                onDismiss()
+            } catch (failure: Exception) {
+                message = failure.message ?: "記録を入れられませんでした"
+            } finally { busy = false }
+        }
+    }
     val sorted = remember(candidates, spot) {
         val lat = spot.latitude
         val lng = spot.longitude
@@ -461,7 +482,9 @@ private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, candidates:
         title = { Text("記録を入れる") },
         text = {
             Column {
-                Text(if (spot.latitude != null) "地点から近い順に並べています。" else "新しい順に並べています。", style = MaterialTheme.typography.bodySmall)
+                Text((if (spot.latitude != null) "地点から近い順に並べています。" else "新しい順に並べています。") +
+                    if (spot.shared) "メンバーと共有している地点なので、まだ共有していない記録は、入れるときにコミュニティに共有します。" else "",
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(query, { query = it }, label = { Text("名前で絞り込む") }, singleLine = true,
                     colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
                 if (message.isNotBlank()) Text(message, color = Color(0xFFFFC9A6), style = MaterialTheme.typography.bodySmall)
@@ -469,7 +492,8 @@ private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, candidates:
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(filtered, key = { it.first.id }) { (record, km) ->
                         val on = record.id in chosen
-                        RecordRow(record, surveyDateTime(record.dateMillis) + (km?.let { " · ${distanceLabel(it)}" } ?: ""),
+                        RecordRow(record, surveyDateTime(record.dateMillis) + (km?.let { " · ${distanceLabel(it)}" } ?: "") +
+                            if (spot.shared && !record.isShared) " · 未共有" else "",
                             leading = { Checkbox(checked = on, onCheckedChange = null, colors = readableCheckboxColors()) }) {
                             chosen = if (on) chosen - record.id else chosen + record.id
                         }
@@ -479,20 +503,150 @@ private fun SurveyPickerDialog(state: SurveyState, spot: SurveySpot, candidates:
         },
         confirmButton = {
             Button(colors = readableButtonColors(), enabled = chosen.isNotEmpty() && !busy, onClick = {
-                busy = true
-                scope.launch {
-                    var current = spot
-                    try {
-                        chosen.forEach { id -> current = state.setRecord(current, id, add = true) }
-                        onDismiss()
-                    } catch (failure: Exception) {
-                        message = failure.message ?: "記録を入れられませんでした"
-                    } finally { busy = false }
-                }
+                val unshared = candidates.filter { it.id in chosen && !it.isShared }
+                if (spot.shared && unshared.isNotEmpty()) confirmShare = unshared else addChosen(emptyList())
             }) { Text(if (busy) "入れています…" else if (chosen.isEmpty()) "選んだ記録を入れる" else "${chosen.size}件を入れる") }
         },
         dismissButton = { TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = onDismiss) { Text("やめる") } },
     )
+    confirmShare?.let { list ->
+        ShareForSurveyDialog(spot, list.size, onConfirm = { confirmShare = null; addChosen(list) }, onDismiss = { confirmShare = null })
+    }
+}
+
+// メンバーのいる地点に、まだ共有していない記録を入れる前の確認
+@Composable
+private fun ShareForSurveyDialog(spot: SurveySpot, count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("共有して入れる") },
+        text = { Text("「${spot.name}」はメンバーと共有している地点です。まだ共有していない記録が${count}件あります。コミュニティに共有してから入れますか？") },
+        confirmButton = { Button(colors = readableButtonColors(), onClick = onConfirm) { Text("共有して入れる") } },
+        dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("やめる") } },
+    )
+}
+
+// 地点の記録の下に添える、記録した人の名前（ほかのメンバーの記録だけ）
+private fun recorderSuffix(state: SurveyState, record: Observation): String {
+    if (!record.isShared || record.ownerAccountId.isBlank() || record.ownerAccountId == state.accountId) return ""
+    val member = state.communityMembers.firstOrNull { it.accountId == record.ownerAccountId }
+    val name = member?.let { it.displayName.ifBlank { it.loginName } }.orEmpty().ifBlank { record.ownerLoginName }
+    return if (name.isBlank()) "" else " · $name"
+}
+
+// 地点のページのメンバーの列：アイコンと「共有中 · 3人」。押すとメンバーの一覧を開く
+@Composable
+private fun SurveyMembersStrip(state: SurveyState, spot: SurveySpot, onClick: () -> Unit) {
+    val people = listOf(spot.owner ?: SurveyPerson(state.accountId, "", "")) + spot.members
+    Surface(color = SurveyCard, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .15f)),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                people.take(6).forEach { person -> SurveyAvatar(state, person, 28.dp, onClick) }
+            }
+            Text(if (spot.shared) spot.shareLine else "自分だけの地点", color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (spot.isOwner) "メンバーを招待 ›" else "メンバー ›", color = SurveyGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SurveyAvatar(state: SurveyState, person: SurveyPerson, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit = {}) {
+    val member = state.communityMembers.firstOrNull { it.accountId == person.accountId }
+        ?: CommunityMember(person.accountId, person.loginName, "", displayName = person.displayName)
+    ProfileAvatar(member, onClick = onClick, size = size)
+}
+
+// 地点のメンバー：作った人は招待・外す、メンバーは見る・抜ける
+@Composable
+private fun SurveyMembersDialog(state: SurveyState, spot: SurveySpot, observations: List<Observation>, onLeft: () -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
+    var confirmLeave by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<SurveyPerson?>(null) }
+    val inSpot = (listOfNotNull(spot.owner?.accountId) + spot.members.map { it.accountId }).toSet()
+    val candidates = if (spot.isOwner) state.communityMembers.filter { it.accountId.isNotBlank() && it.accountId != state.accountId && it.accountId !in inSpot } else emptyList()
+    val byId = remember(observations) { observations.associateBy { it.id } }
+    val unshared = if (spot.isOwner && spot.members.isNotEmpty())
+        spot.observationIds.mapNotNull { byId[it] }.filter { it.ownedBy(state.accountId) && !it.isShared && !it.instant } else emptyList()
+    fun perform(id: String, action: suspend () -> Unit) {
+        busyId = id
+        scope.launch {
+            try { action(); message = "" } catch (failure: Exception) { message = failure.message ?: "変更できませんでした" } finally { busyId = null }
+        }
+    }
+    // actionLabel があれば右にボタンを出す
+    @Composable
+    fun PersonRow(person: SurveyPerson, label: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .04f))
+            .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(12.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SurveyAvatar(state, person, 36.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(state.communityMembers.firstOrNull { it.accountId == person.accountId }?.let { it.displayName.ifBlank { it.loginName } }?.ifBlank { null } ?: person.name,
+                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                if (label.isNotBlank()) Text(label, color = SurveyMuted, fontSize = 11.sp)
+            }
+            if (actionLabel != null) OutlinedButton(colors = readableOutlinedButtonColors(), enabled = busyId == null, onClick = onAction) { Text(actionLabel) }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (busyId == null) onDismiss() },
+        title = { Text("地点のメンバー") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                Text(if (spot.isOwner) "招待したメンバーは、この地点の表と一覧を見て、自分の記録を入れられます。地点の名前・位置の変更と削除は、作った人だけができます。"
+                    else "この地点は${spot.ownerName}さんが作りました。メンバーは自分の記録を入れられます。", style = MaterialTheme.typography.bodySmall)
+                if (message.isNotBlank()) Text(message, color = Color(0xFFFFC9A6), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                PersonRow(spot.owner ?: SurveyPerson(state.accountId, "", ""), "作った人")
+                spot.members.forEach { member ->
+                    PersonRow(member, if (member.accountId == state.accountId) "自分" else "",
+                        actionLabel = if (!spot.isOwner) null else if (busyId == member.accountId) "外しています…" else "外す",
+                        onAction = { removing = member })
+                }
+                if (unshared.isNotEmpty()) {
+                    Text("共有していない記録が${unshared.size}件あり、メンバーには見えません。", color = Color(0xFFFFE9A6), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 12.dp))
+                    OutlinedButton(colors = readableOutlinedButtonColors(), enabled = busyId == null, onClick = { perform("share") { state.shareRecords(unshared) } }) {
+                        Text(if (busyId == "share") "共有しています…" else "まとめて共有する")
+                    }
+                }
+                if (spot.isOwner) {
+                    Text("招待する", color = SurveyGold, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
+                    if (candidates.isEmpty()) Text("招待できるメンバーがいません。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    candidates.forEach { member ->
+                        val person = SurveyPerson(member.accountId, member.displayName, member.loginName)
+                        PersonRow(person, "", actionLabel = if (busyId == member.accountId) "招待しています…" else "招待",
+                            onAction = { perform(member.accountId) { state.invite(spot, member.accountId) } })
+                    }
+                } else {
+                    TextButton(enabled = busyId == null, onClick = { confirmLeave = true }, modifier = Modifier.padding(top = 12.dp)) {
+                        Text(if (busyId == "leave") "抜けています…" else "この地点から抜ける", color = Color(0xFFFF9B9B))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(colors = readableTextButtonColors(), enabled = busyId == null, onClick = onDismiss) { Text("閉じる") } },
+    )
+    removing?.let { member ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("メンバーから外す") },
+            text = { Text("${member.name}さんをこの地点のメンバーから外しますか？入れた記録は地点に残ります。") },
+            confirmButton = { Button(colors = readableButtonColors(), onClick = { removing = null; perform(member.accountId) { state.removeMember(spot, member.accountId) } }) { Text("外す") } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { removing = null }) { Text("やめる") } },
+        )
+    }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("地点から抜ける") },
+            text = { Text("「${spot.name}」から抜けますか？入れた記録は地点に残ります。") },
+            confirmButton = { Button(colors = readableButtonColors(), onClick = { confirmLeave = false; perform("leave") { state.leave(spot); onLeft() } }) { Text("抜ける") } },
+            dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { confirmLeave = false }) { Text("やめる") } },
+        )
+    }
 }
 
 // 地点を作る・直す。位置は地図を押して決める（なくてもよい）。withRecord があれば、作ったあとにその記録を入れる
@@ -586,7 +740,16 @@ internal fun SurveyChooseDialog(state: SurveyState, observation: Observation, ow
     var busyId by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    var confirmShareSpot by remember { mutableStateOf<SurveySpot?>(null) }
     val point = observation.mapPoint()
+    fun toggle(spot: SurveySpot, on: Boolean, share: Boolean) {
+        busyId = spot.id
+        scope.launch {
+            try { if (share) state.shareRecords(listOf(observation)); state.setRecord(spot, observation.id, add = !on); message = "" }
+            catch (failure: Exception) { message = failure.message ?: "変更できませんでした" }
+            finally { busyId = null }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("調査の地点に入れる") },
@@ -597,17 +760,18 @@ internal fun SurveyChooseDialog(state: SurveyState, observation: Observation, ow
                 if (state.spots.isEmpty()) Text(if (state.loading) "地点を読み込んでいます…" else "まだ地点がありません。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
                 state.spots.forEach { spot ->
                     val on = observation.id in spot.observationIds
+                    val locked = on && !spot.canRemove(observation.id, state.accountId)
                     val km = if (spot.latitude != null && spot.longitude != null) distanceKm(point.latitude, point.longitude, spot.latitude, spot.longitude) else null
                     Row(
                         Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
                             .background(if (on) Color(0xFF323A16) else Color.White.copy(alpha = .04f))
                             .border(1.dp, if (on) SurveyGold else Color.White.copy(alpha = .12f), RoundedCornerShape(12.dp))
-                            .clickable(enabled = busyId == null) {
-                                busyId = spot.id
-                                scope.launch {
-                                    try { state.setRecord(spot, observation.id, add = !on); message = "" }
-                                    catch (failure: Exception) { message = failure.message ?: "変更できませんでした" }
-                                    finally { busyId = null }
+                            .clickable(enabled = busyId == null && !locked) {
+                                when {
+                                    on -> toggle(spot, on = true, share = false)
+                                    spot.shared && observation.instant -> message = "インスタント投稿は共有できないため、メンバーのいる地点には入れられません。「編集」で名前とジャンルを入力して保存してください。"
+                                    spot.shared && !observation.isShared -> confirmShareSpot = spot
+                                    else -> toggle(spot, on = false, share = false)
                                 }
                             }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -618,7 +782,8 @@ internal fun SurveyChooseDialog(state: SurveyState, observation: Observation, ow
                         }
                         Column(Modifier.padding(start = 10.dp)) {
                             Text(spot.name, color = SurveyGold, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("${spot.observationIds.size}件" + (km?.let { " · ここから${distanceLabel(it)}" } ?: "") + if (busyId == spot.id) " · 変更しています…" else "",
+                            Text("${spot.observationIds.size}件" + (km?.let { " · ここから${distanceLabel(it)}" } ?: "") +
+                                (if (spot.shared) " · ${spot.shareLine}" else "") + if (busyId == spot.id) " · 変更しています…" else "",
                                 color = SurveyMuted, fontSize = 11.sp)
                         }
                     }
@@ -631,4 +796,7 @@ internal fun SurveyChooseDialog(state: SurveyState, observation: Observation, ow
         confirmButton = { TextButton(colors = readableTextButtonColors(), onClick = onDismiss) { Text("閉じる") } },
     )
     if (creating) SurveySpotEditor(state, null, observation, ownRecords, locationPicker, onDone = { creating = false }, onDismiss = { creating = false })
+    confirmShareSpot?.let { spot ->
+        ShareForSurveyDialog(spot, 1, onConfirm = { confirmShareSpot = null; toggle(spot, on = false, share = true) }, onDismiss = { confirmShareSpot = null })
+    }
 }

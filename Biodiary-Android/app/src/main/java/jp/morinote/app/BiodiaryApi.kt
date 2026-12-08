@@ -168,6 +168,13 @@ object BiodiaryApi {
             requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
         }
 
+    // add が true ならメンバーを招待し、false なら外す（自分のアカウントIDなら抜ける。そのときは地点を返さない）
+    internal suspend fun surveySpotMember(session: BiodiarySession, spotId: String, accountId: String, add: Boolean): SurveySpot? =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$spotId/members/$accountId", if (add) "PUT" else "DELETE", token = session.token)
+            response.optJSONObject("spot")?.let(::surveySpotFromJson)
+        }
+
     suspend fun likes(session: BiodiarySession, observationId: String, method: String = "GET") = withContext(Dispatchers.IO) {
         require(method in listOf("GET", "PUT", "DELETE"))
         request(session.baseUrl, "/api/v1/observations/$observationId/likes", method, token = session.token).getJSONObject("reaction")

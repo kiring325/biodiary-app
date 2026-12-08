@@ -45,9 +45,10 @@
 | `PUT` / `DELETE /api/v1/observations/{id}/oshi` | 推し写真（持ち主だけ。通知は出さない） |
 | `GET /api/v1/observations/reactions/summary` | 共有投稿のいいね数と推しの一覧 |
 | `GET /api/v1/notifications`、`PATCH /api/v1/notifications/read` | 通知（運営からのお知らせを含む）の取得と既読 |
-| `GET` / `POST /api/v1/survey-spots` | 定点調査の地点の一覧と登録（自分の地点だけ） |
-| `PATCH` / `DELETE /api/v1/survey-spots/{id}` | 地点の名前・メモ・位置の変更と削除 |
-| `PUT` / `DELETE /api/v1/survey-spots/{id}/records/{observationId}` | 地点に記録を入れる・外す |
+| `GET` / `POST /api/v1/survey-spots` | 定点調査の地点の一覧と登録（自分の地点と、招待された地点） |
+| `PATCH` / `DELETE /api/v1/survey-spots/{id}` | 地点の名前・メモ・位置の変更と削除（作った人だけ） |
+| `PUT` / `DELETE /api/v1/survey-spots/{id}/records/{observationId}` | 地点に記録を入れる・外す（メンバーのいる地点には共有した自分の記録だけ。メンバーが外せるのは自分の入れた記録だけ） |
+| `PUT` / `DELETE /api/v1/survey-spots/{id}/members/{accountId}` | 同じコミュニティのメンバーを地点に招待する・外す（作った人だけ）。自分のアカウントIDで `DELETE` するとメンバーが抜ける |
 
 差分同期（`since` 指定）では、更新された記録に加えて現在閲覧できる記録 ID の一覧を返し、端末は一覧にない共有記録を削除します。
 
@@ -85,6 +86,7 @@ python3 -m unittest discover -s tests
 | `tests/test_read_only.py` | 見学専用アカウントが閲覧だけでき、書き込みは拒否されること |
 | `tests/test_announcements.py` | お知らせが送り先のメンバーだけに届き、メンバーごとに既読にできること |
 | `tests/test_survey_spots.py` | 定点調査の地点の作成・変更・記録の出し入れ・削除と、持ち主以外から見えないこと |
+| `tests/test_survey_sharing.py` | 定点調査の地点の共有：招待・抜ける・外す、メンバーが入れられる記録と外せる記録、ほかのコミュニティの人は招待できないこと |
 | `tests/test_oshi.py` | 推し写真を持ち主だけが付け外しでき、記録・いいね・まとめの応答に出ること |
 
 ## 構成ファイル

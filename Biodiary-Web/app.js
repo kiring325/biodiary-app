@@ -548,6 +548,49 @@
     return surveyLoading;
   }
   function spotRecords(spot){const ids=new Set(spot.observationIds||[]);return observations.filter(o=>ids.has(o.id)).sort((a,b)=>Number(a.date)-Number(b.date));}
+  // ---- 地点の共有：作った人がコミュニティのメンバーを招待し、メンバーは自分の記録を入れられる（小さなグループ） ----
+  // 前の版で端末に残した地点には isOwner がないので、自分の地点として扱う
+  const spotIsOwner=spot=>spot.isOwner!==false;
+  const spotShared=spot=>!spotIsOwner(spot)||(spot.members||[]).length>0;
+  const spotOwnerName=spot=>spot.owner?.displayName||spot.owner?.loginName||'作った人';
+  // 作った人はどの記録でも外せる。メンバーは自分の入れた記録だけ
+  const canRemoveFromSpot=(spot,id)=>spotIsOwner(spot)||spot.addedBy?.[id]===communitySession?.accountId;
+  function spotPerson(person){const known=communityMembers.find(m=>m.accountId===person?.accountId);return {...(person||{}),...(known||{}),name:known?.displayName||person?.displayName||person?.loginName||'メンバー'};}
+  function spotAvatar(person){const p=spotPerson(person);return `<span class="member-avatar survey-avatar" title="${esc(p.name)}">${p.avatarDataUrl?`<img src="${esc(p.avatarDataUrl)}" alt="">`:esc(p.name.slice(0,1).toUpperCase())}</span>`;}
+  function spotShareLine(spot){if(!spotShared(spot))return '';const count=(spot.members||[]).length+1;return spotIsOwner(spot)?`共有中 · ${count}人`:`${spotOwnerName(spot)}さんの地点 · ${count}人`;}
+  // メンバーのいる地点に入れる前に、まだ共有していない自分の記録を共有する（ほかのメンバーにも見えるように）
+  async function shareRecordsForSurvey(list){
+    const member=communityMembers.find(m=>m.accountId===communitySession.accountId);
+    for(const o of list){if(o.isShared)continue;await uploadObservation({...o,isShared:true},!!o.owner?.accountId);o.isShared=true;o.owner={accountId:communitySession.accountId,displayName:communitySession.displayName,loginName:member?.loginName||communitySession.displayName};await dbPutObservation(o);}
+    renderSharingFilters();renderMapPins();renderBook();
+  }
+  // 共有していない記録があれば確かめて共有する。やめたら false
+  async function confirmShareForSurvey(spot,list){
+    const unshared=list.filter(o=>!o.isShared);if(!spotShared(spot)||!unshared.length)return true;
+    if(!communitySession?.communityMember){notify('共有するにはコミュニティへの参加が必要です');return false;}
+    if(!confirm(`「${spot.name}」はメンバーと共有している地点です。まだ共有していない記録が${unshared.length}件あります。コミュニティに共有してから入れますか？`))return false;
+    await shareRecordsForSurvey(unshared);return true;
+  }
+  async function surveyMemberRequest(spot,accountId,method){const body=await serverRequest(`/api/v1/survey-spots/${encodeURIComponent(spot.id)}/members/${encodeURIComponent(accountId)}`,{method});if(body.spot)upsertSurveySpot(body.spot);return body;}
+  // メンバーの一覧。作った人は招待・外す、メンバーは抜ける
+  function openSurveyMembers(spot){
+    const draw=()=>{spot=surveySpots.find(s=>s.id===spot.id)||spot;const owner=spotIsOwner(spot),inSpot=new Set([spot.owner?.accountId,...(spot.members||[]).map(m=>m.accountId)]);
+      const candidates=owner?communityMembers.filter(m=>m.accountId&&m.accountId!==communitySession.accountId&&!inSpot.has(m.accountId)):[];
+      const unshared=owner?spotRecords(spot).filter(o=>isOwnObservation(o)&&!o.isShared&&!o.instant):[];
+      const row=(person,label,action)=>`<div class="survey-member">${spotAvatar(person)}<span><strong>${esc(spotPerson(person).name)}</strong>${label?`<small>${esc(label)}</small>`:''}</span>${action||''}</div>`;
+      showModal('地点のメンバー',`<p class="account-note">${owner?'招待したメンバーは、この地点の表と一覧を見て、自分の記録を入れられます。地点の名前・位置の変更と削除は、作った人だけができます。':`この地点は${esc(spotOwnerName(spot))}さんが作りました。メンバーは自分の記録を入れられます。`}</p>
+        <div class="survey-member-list">${row(spot.owner||{accountId:communitySession.accountId,displayName:communitySession.displayName},'作った人')}${(spot.members||[]).map(m=>row(m,m.accountId===communitySession.accountId?'自分':'',owner?`<button type="button" class="quiet-button" data-remove-member="${esc(m.accountId)}">外す</button>`:'')).join('')}</div>
+        ${owner&&unshared.length&&(spot.members||[]).length?`<p class="account-note survey-unshared">共有していない記録が${unshared.length}件あり、メンバーには見えません。<button type="button" id="survey-share-unshared" class="quiet-button">まとめて共有する</button></p>`:''}
+        ${owner?`<h3 class="survey-invite-title">招待する</h3>${communitySession?.communityMember?(candidates.length?`<div class="survey-member-list">${candidates.map(m=>row(m,'',`<button type="button" class="secondary-button" data-invite="${esc(m.accountId)}">招待</button>`)).join('')}</div>`:'<p class="account-note">招待できるメンバーがいません。</p>'):'<p class="account-note">招待するにはコミュニティへの参加が必要です。</p>'}`
+          :'<div class="modal-actions"><button type="button" id="survey-leave" class="secondary-full survey-leave">この地点から抜ける</button></div>'}`);
+      $$('#modal-root [data-invite]').forEach(b=>b.onclick=async()=>{setButtonLoading(b,true,'招待しています…');try{await surveyMemberRequest(spot,b.dataset.invite,'PUT');notify(`${spotPerson({accountId:b.dataset.invite}).name}さんを招待しました`);draw();if(currentView==='survey-view')renderSurvey();}catch(error){setButtonLoading(b,false);notify(error.message||'招待できませんでした');}});
+      $$('#modal-root [data-remove-member]').forEach(b=>b.onclick=async()=>{const name=spotPerson({accountId:b.dataset.removeMember}).name;if(!confirm(`${name}さんをこの地点のメンバーから外しますか？入れた記録は地点に残ります。`))return;b.disabled=true;try{await surveyMemberRequest(spot,b.dataset.removeMember,'DELETE');notify(`${name}さんを外しました`);draw();if(currentView==='survey-view')renderSurvey();}catch(error){b.disabled=false;notify(error.message||'外せませんでした');}});
+      const share=$('#survey-share-unshared');if(share)share.onclick=async()=>{setButtonLoading(share,true,'共有しています…');try{await shareRecordsForSurvey(unshared);notify(unshared.length+'件を共有しました');draw();}catch(error){setButtonLoading(share,false);notify(error.message||'共有できませんでした');}};
+      const leave=$('#survey-leave');if(leave)leave.onclick=async()=>{if(!confirm(`「${spot.name}」から抜けますか？入れた記録は地点に残ります。`))return;setButtonLoading(leave,true,'抜けています…');
+        try{await surveyMemberRequest(spot,communitySession.accountId,'DELETE');surveySpots=surveySpots.filter(s=>s.id!==spot.id);saveSurveyCache();closeModal();notify(`「${spot.name}」から抜けました`);if(surveyOpenId===spot.id)closeSurveySpot();else if(currentView==='survey-view')renderSurvey();}
+        catch(error){setButtonLoading(leave,false);notify(error.message||'抜けられませんでした');}};};
+    draw();
+  }
   function renderSurvey(){
     const root=$('#survey-content');if(!root||!communitySession)return;
     const waiting=!surveyLoaded;
@@ -557,9 +600,9 @@
   function renderSurveyNow(root,error){const spot=surveySpots.find(s=>s.id===surveyOpenId);if(spot)renderSurveySpot(root,spot);else{surveyOpenId='';renderSurveyList(root,error);}}
   function renderSurveyList(root,error){
     root.innerHTML=`<div class="section-heading"><div><p class="eyebrow">SURVEY</p><h1>調査</h1></div><button type="button" id="survey-add" class="primary-button">＋ 地点を作る</button></div>
-      <p class="book-hint">同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。</p>
+      <p class="book-hint">同じ場所で続けて記録する「定点調査」の地点です。地点を作って記録を入れると、年と月の表で移り変わりを見られます。記録の詳細の「調査の地点に入れる」からも入れられます。コミュニティのメンバーを地点に招待すると、いっしょに記録できます。</p>
       ${error?`<p class="account-note survey-error">${esc(error)}（端末に残っている地点を出しています）</p>`:''}
-      ${surveySpots.length?`<div class="survey-list">${surveySpots.map(spot=>{const records=spotRecords(spot),last=records[records.length-1];return `<button type="button" class="survey-spot-card" data-spot="${esc(spot.id)}">${last?`<img src="${photoUrl(last)}" alt="">`:'<span class="survey-spot-empty" aria-hidden="true">◎</span>'}<span class="survey-spot-text"><strong>${esc(spot.name)}</strong><small>${records.length}件の記録${last?` · 最新 ${esc(surveyDate(last.date))}`:''}</small>${spot.memo?`<small class="survey-memo">${esc(spot.memo)}</small>`:''}</span><span class="survey-chevron" aria-hidden="true">›</span></button>`;}).join('')}</div>`
+      ${surveySpots.length?`<div class="survey-list">${surveySpots.map(spot=>{const records=spotRecords(spot),last=records[records.length-1];return `<button type="button" class="survey-spot-card" data-spot="${esc(spot.id)}">${last?`<img src="${photoUrl(last)}" alt="">`:'<span class="survey-spot-empty" aria-hidden="true">◎</span>'}<span class="survey-spot-text"><strong>${esc(spot.name)}</strong><small>${records.length}件の記録${last?` · 最新 ${esc(surveyDate(last.date))}`:''}</small>${spotShared(spot)?`<small class="survey-share-line">${esc(spotShareLine(spot))}</small>`:''}${spot.memo?`<small class="survey-memo">${esc(spot.memo)}</small>`:''}</span><span class="survey-chevron" aria-hidden="true">›</span></button>`;}).join('')}</div>`
         :`<div class="empty-state">${surveyLoading?'地点を読み込んでいます…':'まだ地点がありません。「＋ 地点を作る」から始めましょう。'}</div>`}`;
     $('#survey-add').onclick=()=>editSurveySpot();
     root.querySelectorAll('[data-spot]').forEach(b=>b.onclick=()=>openSurveySpot(b.dataset.spot));
@@ -568,6 +611,8 @@
   function openSurveySpot(id,replace=false){surveyOpenId=id;const state={...(history.state||{}),surveySpot:id};if(replace)history.replaceState(state,'');else history.pushState(state,'');renderSurvey();window.scrollTo({top:0});}
   function closeSurveySpot(){if(history.state?.surveySpot)history.back();else{surveyOpenId='';renderSurvey();}}
   function surveyPopState(event){const id=event.state?.surveySpot||'';if(currentView!=='survey-view'){surveyOpenId=id;return;}if(id===surveyOpenId)return;surveyOpenId=id;renderSurvey();}
+  // 地点の記録を開くボタン。ほかのメンバーの記録には、記録した人の名前を添える
+  const surveyRecordButton=o=>{const who=mapRecordOwner(o);return `<button type="button" class="survey-pick" data-open="${esc(o.id)}"><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}${who?` · ${esc(who)}`:''}</small></span></button>`;};
   function renderSurveySpot(root,spot){
     const index=surveySpots.indexOf(spot),prev=surveySpots[index-1],next=surveySpots[index+1],records=spotRecords(spot);
     const now=new Date(),thisYear=now.getFullYear();
@@ -576,19 +621,21 @@
     const cell=(y,m)=>{const items=cells.get(y+'-'+m);if(!items){const future=y>thisYear||(y===thisYear&&m>now.getMonth());return `<span class="sg-cell empty${future?' future':''}${y===thisYear&&m===now.getMonth()?' now':''}" aria-label="${y}年${m+1}月 記録なし"></span>`;}
       const latest=items[items.length-1];return `<button type="button" class="sg-cell${y===thisYear&&m===now.getMonth()?' now':''}" data-cell="${y}-${m}" aria-label="${y}年${m+1}月 ${items.length}件"><img src="${photoUrl(latest)}" alt="">${items.length>1?`<span class="sg-count">${items.length}</span>`:''}</button>`;};
     root.innerHTML=`<div class="survey-nav"><button type="button" id="survey-back" class="quiet-button">‹ 地点の一覧</button><div class="survey-step"><button type="button" id="survey-prev" class="icon-button" aria-label="前の地点"${prev?'':' disabled'}>‹</button><span>${index+1} / ${surveySpots.length}</span><button type="button" id="survey-next" class="icon-button" aria-label="次の地点"${next?'':' disabled'}>›</button></div></div>
-      <div class="section-heading"><div><p class="eyebrow">SURVEY SPOT</p><h1>${esc(spot.name)}</h1></div><button type="button" id="survey-edit" class="secondary-button">編集</button></div>
+      <div class="section-heading"><div><p class="eyebrow">SURVEY SPOT</p><h1>${esc(spot.name)}</h1></div>${spotIsOwner(spot)?'<button type="button" id="survey-edit" class="secondary-button">編集</button>':''}</div>
       ${spot.memo?`<p class="account-note survey-memo-full">${esc(spot.memo)}</p>`:''}
+      <button type="button" id="survey-members" class="survey-members-strip"><span class="survey-avatars">${[spot.owner||{accountId:communitySession.accountId,displayName:communitySession.displayName},...(spot.members||[])].slice(0,6).map(spotAvatar).join('')}</span><span>${spotShared(spot)?esc(spotShareLine(spot)):'自分だけの地点'}</span><span class="survey-members-action">${spotIsOwner(spot)?'メンバーを招待 ›':'メンバー ›'}</span></button>
       <div class="button-row survey-actions"><button type="button" id="survey-add-records" class="primary-button">＋ 記録を入れる</button>${spot.latitude!=null?'<button type="button" id="survey-show-map" class="secondary-button">地図で見る</button>':''}</div>
       <p class="book-hint">${records.length}件の記録。行が年、列が月です。写真を押すと、その月の記録を開きます。</p>
       <div class="survey-grid-wrap"><div class="survey-grid" role="table" aria-label="${esc(spot.name)}の記録"><div class="sg-row sg-head" role="row"><span></span>${MONTH_LABELS.map((label,m)=>`<span role="columnheader" class="${m===now.getMonth()?'now':''}">${label}月</span>`).join('')}</div>${years.map(y=>`<div class="sg-row" role="row"><span class="sg-year" role="rowheader">${y}</span>${MONTH_LABELS.map((_,m)=>cell(y,m)).join('')}</div>`).join('')}</div></div>`;
     $('#survey-back').onclick=closeSurveySpot;
     if(prev)$('#survey-prev').onclick=()=>openSurveySpot(prev.id,true);
     if(next)$('#survey-next').onclick=()=>openSurveySpot(next.id,true);
-    $('#survey-edit').onclick=()=>editSurveySpot(spot);
+    if(spotIsOwner(spot))$('#survey-edit').onclick=()=>editSurveySpot(spot);
+    $('#survey-members').onclick=()=>openSurveyMembers(spot);
     $('#survey-add-records').onclick=()=>openSurveyPicker(spot);
     if(spot.latitude!=null)$('#survey-show-map').onclick=()=>focusSurveySpotOnMap(spot);
     root.querySelectorAll('[data-cell]').forEach(b=>b.onclick=()=>{const items=cells.get(b.dataset.cell)||[];if(items.length===1)return showObservation(items[0].id);const [y,m]=b.dataset.cell.split('-').map(Number);
-      showModal(`${esc(spot.name)}・${y}年${m+1}月`,`<div class="survey-pick-list">${items.map(o=>`<button type="button" class="survey-pick" data-open="${esc(o.id)}"><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}</small></span></button>`).join('')}</div>`);
+      showModal(`${esc(spot.name)}・${y}年${m+1}月`,`<div class="survey-pick-list">${items.map(surveyRecordButton).join('')}</div>`);
       $$('#modal-root [data-open]').forEach(x=>x.onclick=()=>showObservation(x.dataset.open));});
     // 表は今の月が見えるところまで送っておく
     const wrap=$('.survey-grid-wrap',root),current=$('.sg-head .now',root);if(wrap&&current&&wrap.scrollWidth>wrap.clientWidth)wrap.scrollLeft=Math.max(0,current.offsetLeft+current.offsetWidth-wrap.clientWidth+8);
@@ -631,7 +678,7 @@
       const q=normalizeCreatureName(surveySpeciesQuery),list=rows.filter(r=>!q||r.key.includes(q)||r.records.some(o=>creatureMatches(o,q))).sort(sorters[surveySpeciesSort]||sorters.count);
       $('#survey-species-body',section).innerHTML=list.length?list.map(r=>`<button type="button" class="ss-row" role="row" data-species="${esc(r.key)}"><span class="ss-name" role="cell"><img src="${photoUrl(r.last)}" alt=""><strong>${esc(r.label)}</strong></span><span role="cell" class="ss-count">${r.count}回</span><span role="cell">${esc(r.season)}</span><span role="cell">${esc(slashDate(r.first.date))}</span></button>`).join(''):`<p class="account-note ss-empty">「${esc(surveySpeciesQuery)}」に当てはまる生きものはいません。</p>`;
       $$('#survey-species-body [data-species]',section).forEach(b=>b.onclick=()=>{const r=rows.find(x=>x.key===b.dataset.species);if(!r)return;if(r.records.length===1)return showObservation(r.records[0].id);
-        showModal(`${esc(spot.name)}・${esc(r.label)}`,`<div class="survey-pick-list">${r.records.slice().reverse().map(o=>`<button type="button" class="survey-pick" data-open="${esc(o.id)}"><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}</small></span></button>`).join('')}</div>`);
+        showModal(`${esc(spot.name)}・${esc(r.label)}`,`<div class="survey-pick-list">${r.records.slice().reverse().map(surveyRecordButton).join('')}</div>`);
         $$('#modal-root [data-open]').forEach(x=>x.onclick=()=>showObservation(x.dataset.open));});};
     $('#survey-species-search',section).oninput=e=>{surveySpeciesQuery=e.target.value;draw();};
     $$('[data-species-sort]',section).forEach(b=>b.onclick=()=>{surveySpeciesSort=b.dataset.speciesSort;draw();});
@@ -641,17 +688,20 @@
   // 記録を入れる：地点に位置があれば近い順、なければ新しい順。自分の記録だけ
   function openSurveyPicker(spot){
     const inSpot=new Set(spot.observationIds||[]),center=spot.latitude!=null?{lat:spot.latitude,lng:spot.longitude}:null;
-    const candidates=observations.filter(o=>isOwnObservation(o)&&!inSpot.has(o.id)).map(o=>{const p=mapPoint(o);return{o,km:center&&p?distanceKm(center,p):null};})
+    const shared=spotShared(spot);
+    // メンバーのいる地点には共有できる記録だけ（インスタント投稿は共有できないので出さない）
+    const candidates=observations.filter(o=>isOwnObservation(o)&&!inSpot.has(o.id)&&!(shared&&o.instant)).map(o=>{const p=mapPoint(o);return{o,km:center&&p?distanceKm(center,p):null};})
       .sort((a,b)=>center?(a.km??1e9)-(b.km??1e9)||Number(b.o.date)-Number(a.o.date):Number(b.o.date)-Number(a.o.date));
     const chosen=new Set();let limit=60;
-    showModal('記録を入れる',`<p class="account-note">${center?'地点から近い順':'新しい順'}に並べています。入れる記録を選んでください。</p><input id="survey-pick-search" class="survey-search" type="search" placeholder="名前で絞り込む"><div id="survey-pick-list" class="survey-pick-list"></div><div class="modal-actions"><button type="button" id="survey-pick-save" class="primary-button" disabled>選んだ記録を入れる</button></div>`);
+    showModal('記録を入れる',`<p class="account-note">${center?'地点から近い順':'新しい順'}に並べています。入れる記録を選んでください。${shared?'メンバーと共有している地点なので、まだ共有していない記録は、入れるときにコミュニティに共有します。':''}</p><input id="survey-pick-search" class="survey-search" type="search" placeholder="名前で絞り込む"><div id="survey-pick-list" class="survey-pick-list"></div><div class="modal-actions"><button type="button" id="survey-pick-save" class="primary-button" disabled>選んだ記録を入れる</button></div>`);
     const draw=()=>{const q=normalizeCreatureName($('#survey-pick-search').value),list=candidates.filter(c=>!q||normalizeCreatureName(mapRecordName(c.o)+(c.o.species||'')).includes(q));
-      $('#survey-pick-list').innerHTML=(list.length?list.slice(0,limit).map(({o,km})=>`<label class="survey-pick"><input type="checkbox" value="${esc(o.id)}"${chosen.has(o.id)?' checked':''}><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}${km!=null?` · ${distanceLabel(km)}`:''}</small></span></label>`).join(''):'<p class="account-note">入れられる記録がありません。</p>')+(list.length>limit?'<button type="button" id="survey-pick-more" class="secondary-full">もっと見る</button>':'');
+      $('#survey-pick-list').innerHTML=(list.length?list.slice(0,limit).map(({o,km})=>`<label class="survey-pick"><input type="checkbox" value="${esc(o.id)}"${chosen.has(o.id)?' checked':''}><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}${km!=null?` · ${distanceLabel(km)}`:''}${shared&&!o.isShared?' · 未共有':''}</small></span></label>`).join(''):'<p class="account-note">入れられる記録がありません。</p>')+(list.length>limit?'<button type="button" id="survey-pick-more" class="secondary-full">もっと見る</button>':'');
       $$('#survey-pick-list input').forEach(box=>box.onchange=()=>{if(box.checked)chosen.add(box.value);else chosen.delete(box.value);const save=$('#survey-pick-save');save.disabled=!chosen.size;save.textContent=chosen.size?`${chosen.size}件を入れる`:'選んだ記録を入れる';});
       const more=$('#survey-pick-more');if(more)more.onclick=()=>{limit+=60;draw();};};
     $('#survey-pick-search').oninput=()=>{limit=60;draw();};draw();
     $('#survey-pick-save').onclick=async()=>{const button=$('#survey-pick-save');setButtonLoading(button,true,'入れています…');let added=0;
-      try{for(const id of chosen){await surveyRecordRequest(spot,id,'PUT');added++;}closeModal();notify(added+'件を入れました');}
+      try{const list=observations.filter(o=>chosen.has(o.id));if(!await confirmShareForSurvey(spot,list)){setButtonLoading(button,false);return;}
+        for(const id of chosen){await surveyRecordRequest(spot,id,'PUT');added++;}closeModal();notify(added+'件を入れました');}
       catch(error){setButtonLoading(button,false);notify(error.message||'記録を入れられませんでした');}
       finally{if(currentView==='survey-view')renderSurvey();}};
   }
@@ -661,9 +711,9 @@
     try{await ensureSurveySpots();}catch(error){if(modal.isConnected)notify(error.message||'地点を読み込めませんでした');if(!surveySpots.length)return;}
     if(!modal.isConnected)return;
     const draw=()=>{const point=mapPoint(o);
-      showModal('調査の地点に入れる',`<p class="account-note"><strong>${esc(mapRecordName(o))}</strong>（${esc(surveyDate(o.date))}）を入れる地点を選んでください。もう一度押すと外します。</p>${surveySpots.length?`<div class="survey-pick-list">${surveySpots.map(spot=>{const on=(spot.observationIds||[]).includes(o.id),km=point&&spot.latitude!=null?distanceKm(point,{lat:spot.latitude,lng:spot.longitude}):null;return `<button type="button" class="survey-pick survey-toggle${on?' on':''}" data-spot="${esc(spot.id)}" aria-pressed="${on}"><span class="survey-check" aria-hidden="true">${on?'✓':''}</span><span><strong>${esc(spot.name)}</strong><small>${(spot.observationIds||[]).length}件${km!=null?` · ここから${distanceLabel(km)}`:''}</small></span></button>`;}).join('')}</div>`:'<p class="account-note">まだ地点がありません。</p>'}<div class="modal-actions"><button type="button" id="survey-new-for-record" class="secondary-full">＋ 新しい地点を作って入れる</button><button type="button" id="survey-back-detail" class="secondary-full">記録に戻る</button></div>`);
+      showModal('調査の地点に入れる',`<p class="account-note"><strong>${esc(mapRecordName(o))}</strong>（${esc(surveyDate(o.date))}）を入れる地点を選んでください。もう一度押すと外します。</p>${surveySpots.length?`<div class="survey-pick-list">${surveySpots.map(spot=>{const on=(spot.observationIds||[]).includes(o.id),km=point&&spot.latitude!=null?distanceKm(point,{lat:spot.latitude,lng:spot.longitude}):null;const locked=on&&!canRemoveFromSpot(spot,o.id);return `<button type="button" class="survey-pick survey-toggle${on?' on':''}" data-spot="${esc(spot.id)}" aria-pressed="${on}"${locked?' disabled':''}><span class="survey-check" aria-hidden="true">${on?'✓':''}</span><span><strong>${esc(spot.name)}</strong><small>${(spot.observationIds||[]).length}件${km!=null?` · ここから${distanceLabel(km)}`:''}${spotShared(spot)?` · ${esc(spotShareLine(spot))}`:''}</small></span></button>`;}).join('')}</div>`:'<p class="account-note">まだ地点がありません。</p>'}<div class="modal-actions"><button type="button" id="survey-new-for-record" class="secondary-full">＋ 新しい地点を作って入れる</button><button type="button" id="survey-back-detail" class="secondary-full">記録に戻る</button></div>`);
       $$('#modal-root [data-spot]').forEach(b=>b.onclick=async()=>{const spot=surveySpots.find(s=>s.id===b.dataset.spot);if(!spot)return;const on=(spot.observationIds||[]).includes(o.id);b.disabled=true;
-        try{await surveyRecordRequest(spot,o.id,on?'DELETE':'PUT');notify(on?`「${spot.name}」から外しました`:`「${spot.name}」に入れました`);draw();}catch(error){b.disabled=false;notify(error.message||'変更できませんでした');}});
+        try{if(!on&&o.instant&&spotShared(spot)){b.disabled=false;return notify(INSTANT_SHARE_MESSAGE);}if(!on&&!await confirmShareForSurvey(spot,[o])){b.disabled=false;return;}await surveyRecordRequest(spot,o.id,on?'DELETE':'PUT');notify(on?`「${spot.name}」から外しました`:`「${spot.name}」に入れました`);draw();}catch(error){b.disabled=false;notify(error.message||'変更できませんでした');}});
       $('#survey-new-for-record').onclick=()=>editSurveySpot(null,o);
       $('#survey-back-detail').onclick=()=>showObservation(o.id);};
     draw();
@@ -692,7 +742,7 @@
   function showSurveySpotSummary(id){
     const spot=surveySpots.find(s=>s.id===id);if(!spot)return;
     const records=spotRecords(spot),last=records[records.length-1],recent=records.slice(-8).reverse();
-    showModal(spot.name,`<p class="account-note survey-map-summary">調査の地点 · ${records.length}件の記録${last?` · 最新 ${esc(surveyDate(last.date))}`:''}</p>${spot.memo?`<p class="account-note survey-memo-full">${esc(spot.memo)}</p>`:''}
+    showModal(spot.name,`<p class="account-note survey-map-summary">調査の地点 · ${records.length}件の記録${last?` · 最新 ${esc(surveyDate(last.date))}`:''}${spotShared(spot)?` · ${esc(spotShareLine(spot))}`:''}</p>${spot.memo?`<p class="account-note survey-memo-full">${esc(spot.memo)}</p>`:''}
       ${recent.length?`<div class="survey-map-photos">${recent.map(o=>`<button type="button" class="survey-map-photo" data-open="${esc(o.id)}" aria-label="${esc(mapRecordName(o))}（${esc(surveyDate(o.date))}）を開く"><img src="${photoUrl(o)}" alt=""><small>${esc(shortDate(o.date))}</small></button>`).join('')}</div>`:'<p class="account-note">まだ記録が入っていません。</p>'}
       <div class="modal-actions"><button type="button" id="survey-map-add" class="secondary-button">＋ 記録を入れる</button><button type="button" id="survey-map-open" class="primary-button">地点のページを開く</button></div>`);
     $$('#modal-root [data-open]').forEach(b=>b.onclick=()=>showObservation(b.dataset.open));
