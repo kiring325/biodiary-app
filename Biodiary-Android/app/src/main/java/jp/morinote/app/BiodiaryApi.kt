@@ -168,6 +168,13 @@ object BiodiaryApi {
             requireNotNull(surveySpotFromJson(response.getJSONObject("spot")))
         }
 
+    // add が true ならメンバーを招待し、false なら外す（自分のアカウントIDなら抜ける。そのときは地点を返さない）
+    internal suspend fun surveySpotMember(session: BiodiarySession, spotId: String, accountId: String, add: Boolean): SurveySpot? =
+        withContext(Dispatchers.IO) {
+            val response = request(session.baseUrl, "/api/v1/survey-spots/$spotId/members/$accountId", if (add) "PUT" else "DELETE", token = session.token)
+            response.optJSONObject("spot")?.let(::surveySpotFromJson)
+        }
+
     suspend fun likes(session: BiodiarySession, observationId: String, method: String = "GET") = withContext(Dispatchers.IO) {
         require(method in listOf("GET", "PUT", "DELETE"))
         request(session.baseUrl, "/api/v1/observations/$observationId/likes", method, token = session.token).getJSONObject("reaction")
@@ -188,12 +195,14 @@ object BiodiaryApi {
 
     suspend fun readNotifications(
         session: BiodiarySession, ids: List<Long> = emptyList(), throughId: Long? = null, announcementIds: List<Long> = emptyList(),
+        surveyInviteIds: List<Long> = emptyList(),
     ) = withContext(Dispatchers.IO) {
-        // throughId を渡すと、いいね・コメントとお知らせをまとめて既読にする
+        // throughId を渡すと、いいね・コメントとお知らせ・調査の地点への招待をまとめて既読にする
         val body = if (throughId != null) JSONObject().put("all", true).put("throughId", throughId)
             else JSONObject().apply {
                 if (ids.isNotEmpty()) put("ids", JSONArray(ids))
                 if (announcementIds.isNotEmpty()) put("announcementIds", JSONArray(announcementIds))
+                if (surveyInviteIds.isNotEmpty()) put("surveyInviteIds", JSONArray(surveyInviteIds))
             }
         request(session.baseUrl, "/api/v1/notifications/read", "PATCH", body, session.token)
     }
