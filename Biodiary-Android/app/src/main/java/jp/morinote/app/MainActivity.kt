@@ -608,6 +608,12 @@ private fun NatureAlbumApp() {
                 profileId = null
                 selectedTab = MainTab.ENCYCLOPEDIA
                 detailId = observation.id
+            }, onSurveySpot = { spotId ->
+                // 招待された地点は、地点の一覧を読み直してから開く
+                surveyState?.let { state -> scope.launch { state.refresh() } }
+                profileId = null
+                surveyOpenRequest = spotId
+                selectedTab = MainTab.SURVEY
             })
             TextButton(colors = readableTextButtonColors(), onClick = { showReleaseHistory = true }) {
                 Text("ver${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium, color = Color.White)

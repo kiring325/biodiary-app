@@ -122,18 +122,18 @@
   async function serverRequest(path,options={}){const base=communitySession?.baseUrl||serverBase();if(!/^https:\/\//i.test(base))throw new Error('CloudflareのAPI URLを入力してください。');const onPi=path.startsWith('/api/v1/tag-groups')||path.startsWith('/api/v1/survey-spots')||path.startsWith('/api/v1/observations')||path.startsWith('/api/v1/notifications')||/^\/api\/v1\/community\/members\/BD-[A-F0-9]{8,12}\/observations$/.test(path.split('?')[0]);const headers=new Headers(options.headers||{});headers.set('Accept','application/json');if(!onPi&&communitySession?.token)headers.set('Authorization',`Bearer ${communitySession.token}`);const response=onPi?await piFetch(path,{...options,headers}):await fetch(base+path,{...options,headers});const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||`サーバーとの通信に失敗しました（${response.status}）`);return body;}
   function setServerMessage(message){$('#server-status').textContent=message;}
   async function checkServer(){setServerMessage('接続を確認しています…');try{const r=await serverRequest('/api/v1/status');setServerMessage(`接続できました：${r.service}`);}catch(e){setServerMessage(e.message||'接続できませんでした');}}
-  let notificationState={key:'',items:[],announcements:[],announcementUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
+  let notificationState={key:'',items:[],announcements:[],announcementUnread:0,surveyInvites:[],surveyInviteUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
   function notificationSessionKey(){return (communitySession?.token||'')+':'+!!communitySession?.communityMember;}
   function syncNotificationSession(){
     const key=notificationSessionKey();
     if(notificationState.key===key)return;
-    notificationState={key,items:[],announcements:[],announcementUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
+    notificationState={key,items:[],announcements:[],announcementUnread:0,surveyInvites:[],surveyInviteUnread:0,openAnnouncement:null,unread:0,newest:0,before:null,busy:false,loaded:false,error:'',fetchedAt:0};
     renderNotificationBadge();renderNotifications();
     if(communitySession?.communityMember)refreshNotifications();
   }
-  // いいね・コメントの未読と、運営からのお知らせの未読を合わせた件数
-  function totalUnread(state){return state.unread+state.announcementUnread;}
-  function applyNotificationCounts(state,response){state.unread=Math.max(0,Number(response.unreadCount)||0);state.announcementUnread=Math.max(0,Number(response.announcementUnreadCount)||0);}
+  // いいね・コメントの未読と、運営からのお知らせ・調査の地点への招待の未読を合わせた件数
+  function totalUnread(state){return state.unread+state.announcementUnread+state.surveyInviteUnread;}
+  function applyNotificationCounts(state,response){state.unread=Math.max(0,Number(response.unreadCount)||0);state.announcementUnread=Math.max(0,Number(response.announcementUnreadCount)||0);state.surveyInviteUnread=Math.max(0,Number(response.surveyInviteUnreadCount)||0);}
   function renderNotificationBadge(){
     const count=totalUnread(notificationState),badge=$('#notification-badge');
     badge.hidden=!count;badge.textContent=count>99?'99+':String(count);
@@ -150,6 +150,7 @@
       state.items=(before?[...state.items,...page]:page).filter((item,i,all)=>all.findIndex(other=>other.id===item.id)===i);
       applyNotificationCounts(state,response);state.newest=Number(response.newestId)||0;
       if(!before&&Array.isArray(response.announcements))state.announcements=response.announcements;
+      if(!before&&Array.isArray(response.surveyInvites))state.surveyInvites=response.surveyInvites;
       state.before=response.nextBefore||null;state.loaded=true;state.fetchedAt=Date.now();renderNotificationBadge();
     }catch(error){if(notificationState===state)state.error=error.message||'通知を取得できませんでした';}
     finally{state.busy=false;if(notificationState===state)renderNotifications();}
@@ -162,15 +163,18 @@
     const root=$('#notification-panel');if(!root)return;
     if(!communitySession?.communityMember){root.innerHTML='<p>'+(!communitySession?'ログインすると通知を確認できます。':'コミュニティに参加すると、コメント・返信・いいねの通知を確認できます。')+'</p>';return;}
     const state=notificationState;
-    root.innerHTML=`<div class="notification-tools"><small>未読${totalUnread(state)}件</small><button type="button" class="quiet-button" data-refresh-notifications ${state.busy?'disabled':''}>更新</button><button type="button" class="quiet-button" data-read-all ${state.busy||!((state.unread&&state.newest)||state.announcementUnread)?'disabled':''}>すべて既読にする</button></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}${state.busy?'<p class="notification-loading" role="status">読み込み中…</p>':''}${state.announcements.length?`<section class="announcement-list" aria-label="運営からのお知らせ">${state.announcements.map(item=>{
+    root.innerHTML=`<div class="notification-tools"><small>未読${totalUnread(state)}件</small><button type="button" class="quiet-button" data-refresh-notifications ${state.busy?'disabled':''}>更新</button><button type="button" class="quiet-button" data-read-all ${state.busy||!((state.unread&&state.newest)||state.announcementUnread||state.surveyInviteUnread)?'disabled':''}>すべて既読にする</button></div>${state.error?`<p class="social-error" role="status">${esc(state.error)}</p>`:''}${state.busy?'<p class="notification-loading" role="status">読み込み中…</p>':''}${state.announcements.length?`<section class="announcement-list" aria-label="運営からのお知らせ">${state.announcements.map(item=>{
       const open=state.openAnnouncement===item.id;
       return `<button type="button" class="announcement-item ${item.read?'':'unread'} ${open?'open':''}" data-announcement-id="${item.id}" aria-expanded="${open}" ${state.busy?'disabled':''}><span class="announcement-label">お知らせ</span><strong>${esc(item.title)}</strong><span class="announcement-body">${esc(open?item.body:item.body.replace(/\s+/g,' '))}</span><small>${esc(localDateTime(item.createdAt))}${open?'':'・タップで全文を表示'}</small>${item.read?'':'<span class="notification-unread-dot" aria-label="未読"></span>'}</button>`;
+    }).join('')}</section>`:''}${state.surveyInvites.length?`<section class="notification-list survey-invite-list" aria-label="調査の地点への招待">${state.surveyInvites.map(item=>{
+      const actor=communityMembers.find(m=>m.accountId===item.actor?.accountId)||item.actor||{},name=actor.displayName||actor.loginName||'メンバー';
+      return `<button type="button" class="notification-item ${item.read?'':'unread'}" data-survey-invite-id="${item.id}" ${state.busy?'disabled':''}><span class="notification-avatar">${actor.avatarDataUrl?`<img src="${esc(actor.avatarDataUrl)}" alt="">`:esc(name.slice(0,1))}</span><span class="notification-content"><span>${esc(name)}さんが調査の地点に招待しました</span><strong>${esc(item.spotName)}</strong><small>${esc(localDateTime(item.createdAt))}・タップで地点を開く</small></span>${item.read?'':'<span class="notification-unread-dot" aria-label="未読"></span>'}</button>`;
     }).join('')}</section>`:''}<div class="notification-list">${state.items.map(item=>{
       const actor=communityMembers.find(m=>m.accountId===item.actor?.accountId)||item.actor||{},name=actor.displayName||actor.loginName||'メンバー';
       const action=item.kind==='like'?'さんがあなたの投稿にいいねしました':item.kind==='reply'?'さんがあなたのコメントに返信しました':'さんがあなたの投稿にコメントしました';
       const cached=observations.find(o=>o.id===item.observationId);
       return `<button type="button" class="notification-item ${item.read?'':'unread'}" data-notification-id="${item.id}" ${state.busy?'disabled':''}><span class="notification-avatar">${actor.avatarDataUrl?`<img src="${esc(actor.avatarDataUrl)}" alt="">`:esc(name.slice(0,1))}</span><span class="notification-content"><span>${esc(name+action)}</span><strong>${esc(item.observationName)}</strong>${item.commentBody?`<span class="notification-excerpt">${esc(item.commentBody)}</span>`:''}<small>${esc(localDateTime(item.createdAt))}</small></span>${cached?.photo?`<span class="notification-photo"><img src="${photoUrl(cached)}" alt=""></span>`:''}${item.read?'':'<span class="notification-unread-dot" aria-label="未読"></span>'}</button>`;
-    }).join('')||(!state.busy&&state.loaded&&!state.announcements.length?'<p>通知はまだありません。</p>':'')}</div>${state.before?`<button type="button" class="secondary-button wide" data-older-notifications ${state.busy?'disabled':''}>以前の通知を読み込む</button>`:''}`;
+    }).join('')||(!state.busy&&state.loaded&&!state.announcements.length&&!state.surveyInvites.length?'<p>通知はまだありません。</p>':'')}</div>${state.before?`<button type="button" class="secondary-button wide" data-older-notifications ${state.busy?'disabled':''}>以前の通知を読み込む</button>`:''}`;
     root.onclick=async event=>{
       const button=event.target.closest('button');if(!button||state.busy||notificationState!==state)return;
       if(button.hasAttribute('data-refresh-notifications'))return refreshNotifications();
@@ -184,6 +188,15 @@
         catch(error){announcement.read=false;if(notificationState===state){state.error=error.message||'お知らせを既読にできませんでした';renderNotifications();}}
         return;
       }
+      if(button.dataset.surveyInviteId){
+        // 招待：既読にして、その地点のページを開く（地点の一覧は読み直す）
+        const invite=state.surveyInvites.find(a=>String(a.id)===button.dataset.surveyInviteId);if(!invite)return;
+        if(!invite.read){invite.read=true;state.surveyInviteUnread=Math.max(0,state.surveyInviteUnread-1);renderNotificationBadge();
+          serverRequest('/api/v1/notifications/read',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({surveyInviteIds:[invite.id]})}).then(response=>{if(notificationState===state){applyNotificationCounts(state,response);renderNotificationBadge();}}).catch(()=>{});}
+        closeModal();surveyLoaded=false;switchView('survey-view');
+        ensureSurveySpots().then(()=>{if(surveySpots.some(spot=>spot.id===invite.spotId))openSurveySpot(invite.spotId);else notify('この地点は見られなくなりました');}).catch(error=>notify(error.message||'地点を読み込めませんでした'));
+        return;
+      }
       const item=state.items.find(item=>String(item.id)===button.dataset.notificationId);
       const all=button.hasAttribute('data-read-all');if(!all&&!item)return;
       state.busy=true;state.error='';renderNotifications();const token=communitySession.token;
@@ -191,7 +204,7 @@
         const mark=async()=>{
           const response=await serverRequest('/api/v1/notifications/read',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(all?{all:true,throughId:state.newest}:{ids:[item.id]})});
           if(notificationState!==state||communitySession?.token!==token)return;
-          applyNotificationCounts(state,response);if(all)state.announcements=state.announcements.map(a=>({...a,read:true}));
+          applyNotificationCounts(state,response);if(all){state.announcements=state.announcements.map(a=>({...a,read:true}));state.surveyInvites=state.surveyInvites.map(a=>({...a,read:true}));}
           state.items=state.items.map(row=>all&&row.id<=state.newest||row.id===item?.id?{...row,read:true}:row);renderNotificationBadge();
         };
         if(all)await mark();else await openSharedProfilePost(item.observationId,root,token,mark);
@@ -584,9 +597,9 @@
         ${owner?`<h3 class="survey-invite-title">招待する</h3>${communitySession?.communityMember?(candidates.length?`<div class="survey-member-list">${candidates.map(m=>row(m,'',`<button type="button" class="secondary-button" data-invite="${esc(m.accountId)}">招待</button>`)).join('')}</div>`:'<p class="account-note">招待できるメンバーがいません。</p>'):'<p class="account-note">招待するにはコミュニティへの参加が必要です。</p>'}`
           :'<div class="modal-actions"><button type="button" id="survey-leave" class="secondary-full survey-leave">この地点から抜ける</button></div>'}`);
       $$('#modal-root [data-invite]').forEach(b=>b.onclick=async()=>{setButtonLoading(b,true,'招待しています…');try{await surveyMemberRequest(spot,b.dataset.invite,'PUT');notify(`${spotPerson({accountId:b.dataset.invite}).name}さんを招待しました`);draw();if(currentView==='survey-view')renderSurvey();}catch(error){setButtonLoading(b,false);notify(error.message||'招待できませんでした');}});
-      $$('#modal-root [data-remove-member]').forEach(b=>b.onclick=async()=>{const name=spotPerson({accountId:b.dataset.removeMember}).name;if(!confirm(`${name}さんをこの地点のメンバーから外しますか？入れた記録は地点に残ります。`))return;b.disabled=true;try{await surveyMemberRequest(spot,b.dataset.removeMember,'DELETE');notify(`${name}さんを外しました`);draw();if(currentView==='survey-view')renderSurvey();}catch(error){b.disabled=false;notify(error.message||'外せませんでした');}});
+      $$('#modal-root [data-remove-member]').forEach(b=>b.onclick=async()=>{const name=spotPerson({accountId:b.dataset.removeMember}).name;if(!confirm(`${name}さんをこの地点のメンバーから外しますか？その人が入れた記録も地点から外れます（記録そのものは消えません）。`))return;b.disabled=true;try{await surveyMemberRequest(spot,b.dataset.removeMember,'DELETE');notify(`${name}さんを外しました`);draw();if(currentView==='survey-view')renderSurvey();}catch(error){b.disabled=false;notify(error.message||'外せませんでした');}});
       const share=$('#survey-share-unshared');if(share)share.onclick=async()=>{setButtonLoading(share,true,'共有しています…');try{await shareRecordsForSurvey(unshared);notify(unshared.length+'件を共有しました');draw();}catch(error){setButtonLoading(share,false);notify(error.message||'共有できませんでした');}};
-      const leave=$('#survey-leave');if(leave)leave.onclick=async()=>{if(!confirm(`「${spot.name}」から抜けますか？入れた記録は地点に残ります。`))return;setButtonLoading(leave,true,'抜けています…');
+      const leave=$('#survey-leave');if(leave)leave.onclick=async()=>{if(!confirm(`「${spot.name}」から抜けますか？自分が入れた記録も地点から外れます（記録そのものは消えません）。`))return;setButtonLoading(leave,true,'抜けています…');
         try{await surveyMemberRequest(spot,communitySession.accountId,'DELETE');surveySpots=surveySpots.filter(s=>s.id!==spot.id);saveSurveyCache();closeModal();notify(`「${spot.name}」から抜けました`);if(surveyOpenId===spot.id)closeSurveySpot();else if(currentView==='survey-view')renderSurvey();}
         catch(error){setButtonLoading(leave,false);notify(error.message||'抜けられませんでした');}};};
     draw();

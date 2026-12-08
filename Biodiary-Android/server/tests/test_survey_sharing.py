@@ -143,12 +143,19 @@ class SurveySharingTest(unittest.TestCase):
         self.assertNotIn("share-5", self.spot_ids(MEMBER))
         spot = next(s for s in self.call(OWNER, "GET", "/api/v1/survey-spots").get_json()["spots"] if s["id"] == "share-5")
         self.assertEqual((spot["members"], spot["visibility"]), ([], "private"))
-        # 抜けた人の入れた記録は残る
-        self.assertEqual(spot["observationIds"], ["member-shared"])
+        # 抜けた人の入れた記録は地点から外れる（記録そのものは残る）
+        self.assertEqual(spot["observationIds"], [])
+        self.assertEqual(self.call(MEMBER, "GET", "/api/v1/observations/member-shared").status_code, 200)
         self.make_spot("share-6")
+        self.assertEqual(self.call(OWNER, "PUT", "/api/v1/survey-spots/share-6/records/owner-shared").status_code, 200)
+        self.assertEqual(self.call(MEMBER, "PUT", "/api/v1/survey-spots/share-6/records/member-shared").status_code, 200)
         removed = self.call(OWNER, "DELETE", f"/api/v1/survey-spots/share-6/members/{MEMBER[0]}")
         self.assertEqual(removed.get_json()["spot"]["members"], [])
+        # 外された人の記録だけが外れ、作った人の記録は残る
+        self.assertEqual(removed.get_json()["spot"]["observationIds"], ["owner-shared"])
         self.assertNotIn("share-6", self.spot_ids(MEMBER))
+        # 作った人は抜けられない
+        self.assertEqual(self.call(OWNER, "DELETE", f"/api/v1/survey-spots/share-6/members/{OWNER[0]}").status_code, 400)
 
     def test_deleting_spot_removes_it_for_members(self):
         self.make_spot("share-7")
@@ -156,6 +163,41 @@ class SurveySharingTest(unittest.TestCase):
         self.assertNotIn("share-7", self.spot_ids(MEMBER))
         count = self.api.connect_db().execute("SELECT COUNT(*) FROM survey_spot_members WHERE spot_id = 'share-7'").fetchone()[0]
         self.assertEqual(count, 0)
+
+    def invites(self, who):
+        return self.call(who, "GET", "/api/v1/notifications").get_json()
+
+    def test_invite_notification(self):
+        self.make_spot("share-9")
+        body = self.invites(MEMBER)
+        invite = next(item for item in body["surveyInvites"] if item["spotId"] == "share-9")
+        self.assertEqual((invite["kind"], invite["spotName"], invite["read"]), ("survey_invite", "裏山", False))
+        self.assertEqual(invite["actor"]["accountId"], OWNER[0])
+        self.assertGreaterEqual(body["surveyInviteUnreadCount"], 1)
+        # 作った人や、ほかの人には出ない
+        self.assertFalse(any(item["spotId"] == "share-9" for item in self.invites(OWNER)["surveyInvites"]))
+        self.assertFalse(any(item["spotId"] == "share-9" for item in self.invites(OUTSIDER)["surveyInvites"]))
+        # 既読にできる（ほかの人の通知のIDを指定しても変わらない）
+        before = body["surveyInviteUnreadCount"]
+        self.call(OUTSIDER, "PATCH", "/api/v1/notifications/read", {"surveyInviteIds": [invite["id"]]})
+        self.assertEqual(self.invites(MEMBER)["surveyInviteUnreadCount"], before)
+        read = self.call(MEMBER, "PATCH", "/api/v1/notifications/read", {"surveyInviteIds": [invite["id"]]})
+        self.assertEqual(read.get_json()["surveyInviteUnreadCount"], before - 1)
+        # 同じ人をもう一度招待しても、通知は増えない
+        self.call(OWNER, "PUT", f"/api/v1/survey-spots/share-9/members/{MEMBER[0]}")
+        self.assertEqual(self.invites(MEMBER)["surveyInviteUnreadCount"], before - 1)
+        # 外されたら通知も消え、もう一度招待されたら未読の通知が出る
+        self.call(OWNER, "DELETE", f"/api/v1/survey-spots/share-9/members/{MEMBER[0]}")
+        self.assertFalse(any(item["spotId"] == "share-9" for item in self.invites(MEMBER)["surveyInvites"]))
+        self.call(OWNER, "PUT", f"/api/v1/survey-spots/share-9/members/{MEMBER[0]}")
+        again = next(item for item in self.invites(MEMBER)["surveyInvites"] if item["spotId"] == "share-9")
+        self.assertFalse(again["read"])
+        # すべて既読にすると、招待の通知も既読になる
+        self.call(MEMBER, "PATCH", "/api/v1/notifications/read", {"all": True, "throughId": 0})
+        self.assertEqual(self.invites(MEMBER)["surveyInviteUnreadCount"], 0)
+        # 地点を消したら通知も消える
+        self.call(OWNER, "DELETE", "/api/v1/survey-spots/share-9")
+        self.assertFalse(any(item["spotId"] == "share-9" for item in self.invites(MEMBER)["surveyInvites"]))
 
     def test_read_only_member_cannot_add(self):
         self.make_spot("share-8")

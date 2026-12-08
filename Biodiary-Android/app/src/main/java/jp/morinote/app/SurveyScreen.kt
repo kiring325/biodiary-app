@@ -633,7 +633,7 @@ private fun SurveyMembersDialog(state: SurveyState, spot: SurveySpot, observatio
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("メンバーから外す") },
-            text = { Text("${member.name}さんをこの地点のメンバーから外しますか？入れた記録は地点に残ります。") },
+            text = { Text("${member.name}さんをこの地点のメンバーから外しますか？その人が入れた記録も地点から外れます（記録そのものは消えません）。") },
             confirmButton = { Button(colors = readableButtonColors(), onClick = { removing = null; perform(member.accountId) { state.removeMember(spot, member.accountId) } }) { Text("外す") } },
             dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { removing = null }) { Text("やめる") } },
         )
@@ -642,7 +642,7 @@ private fun SurveyMembersDialog(state: SurveyState, spot: SurveySpot, observatio
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("地点から抜ける") },
-            text = { Text("「${spot.name}」から抜けますか？入れた記録は地点に残ります。") },
+            text = { Text("「${spot.name}」から抜けますか？自分が入れた記録も地点から外れます（記録そのものは消えません）。") },
             confirmButton = { Button(colors = readableButtonColors(), onClick = { confirmLeave = false; perform("leave") { state.leave(spot); onLeft() } }) { Text("抜ける") } },
             dismissButton = { TextButton(colors = readableTextButtonColors(), onClick = { confirmLeave = false }) { Text("やめる") } },
         )

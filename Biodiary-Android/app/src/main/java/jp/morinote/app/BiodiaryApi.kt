@@ -195,12 +195,14 @@ object BiodiaryApi {
 
     suspend fun readNotifications(
         session: BiodiarySession, ids: List<Long> = emptyList(), throughId: Long? = null, announcementIds: List<Long> = emptyList(),
+        surveyInviteIds: List<Long> = emptyList(),
     ) = withContext(Dispatchers.IO) {
-        // throughId を渡すと、いいね・コメントとお知らせをまとめて既読にする
+        // throughId を渡すと、いいね・コメントとお知らせ・調査の地点への招待をまとめて既読にする
         val body = if (throughId != null) JSONObject().put("all", true).put("throughId", throughId)
             else JSONObject().apply {
                 if (ids.isNotEmpty()) put("ids", JSONArray(ids))
                 if (announcementIds.isNotEmpty()) put("announcementIds", JSONArray(announcementIds))
+                if (surveyInviteIds.isNotEmpty()) put("surveyInviteIds", JSONArray(surveyInviteIds))
             }
         request(session.baseUrl, "/api/v1/notifications/read", "PATCH", body, session.token)
     }
