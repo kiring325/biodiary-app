@@ -592,6 +592,50 @@
       $$('#modal-root [data-open]').forEach(x=>x.onclick=()=>showObservation(x.dataset.open));});
     // 表は今の月が見えるところまで送っておく
     const wrap=$('.survey-grid-wrap',root),current=$('.sg-head .now',root);if(wrap&&current&&wrap.scrollWidth>wrap.clientWidth)wrap.scrollLeft=Math.max(0,current.offsetLeft+current.offsetWidth-wrap.clientWidth+8);
+    renderSurveySpecies(root,spot,records);
+  }
+  // ---- 地点で見つけた生きものの一覧：名前・発見回数・時期・初回発見日。名前で探せて、見出しを押すと並べ替える ----
+  let surveySpeciesQuery='',surveySpeciesSort='count',surveySpeciesSpot='';
+  const slashDate=t=>{const d=new Date(t);return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`;};
+  const dayKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate();};
+  // 見つけた月を「7〜8月」のようにまとめる。12月と1月はつながっているとみなす（「12〜2月」）。全部の月なら「通年」
+  function monthRangeLabel(months){
+    if(!months.size)return '';if(months.size===12)return '通年';
+    const runs=[];for(let m=0;m<12;m++){if(!months.has(m))continue;if(runs.length&&runs[runs.length-1][1]===m-1)runs[runs.length-1][1]=m;else runs.push([m,m]);}
+    if(runs.length>1&&runs[0][0]===0&&runs[runs.length-1][1]===11){const first=runs.shift();runs[runs.length-1][1]=first[1];}
+    return runs.map(([a,b])=>a===b?`${a+1}月`:`${a+1}〜${b+1}月`).join('・');
+  }
+  // 地点の記録を生きものごとにまとめる。まとめ方は図鑑と同じ（和名→名前→学名。ひらがなとカタカナは同じ）。名前のない記録は入れない
+  function surveySpeciesRows(records){
+    const groups=new Map();
+    for(const o of records){const label=bookLabel(o),key=normalizeCreatureName(label);if(!key)continue;let g=groups.get(key);if(!g){g={key,labels:new Map(),records:[]};groups.set(key,g);}g.records.push(o);g.labels.set(label,(g.labels.get(label)||0)+1);}
+    return [...groups.values()].map(g=>{const sorted=g.records.slice().sort((a,b)=>Number(a.date)-Number(b.date));
+      return {key:g.key,label:mostUsedLabel(g.labels),records:sorted,count:new Set(sorted.map(o=>dayKey(o.date))).size,season:monthRangeLabel(new Set(sorted.map(o=>new Date(o.date).getMonth()))),first:sorted[0],last:sorted[sorted.length-1]};});
+  }
+  function renderSurveySpecies(root,spot,records){
+    if(surveySpeciesSpot!==spot.id){surveySpeciesSpot=spot.id;surveySpeciesQuery='';}
+    const rows=surveySpeciesRows(records);
+    const heads=[['name','名前'],['count','発見回数'],['season','時期'],['first','初回発見日']];
+    const section=document.createElement('section');section.className='survey-species';
+    section.innerHTML=`<h2>見つけた生きもの <small>${rows.length}種</small></h2>
+      <p class="book-hint">同じ日の記録は1回と数えます。時期は、年を問わず見つけた月です。見出しを押すと並べ替え、行を押すとその生きものの記録を開きます。</p>
+      ${rows.length?`<input id="survey-species-search" class="survey-search" type="search" placeholder="名前・種・学名で探す" aria-label="見つけた生きものを探す" value="${esc(surveySpeciesQuery)}">
+      <div class="survey-species-table" role="table" aria-label="${esc(spot.name)}で見つけた生きもの"><div class="ss-row ss-head" role="row">${heads.map(([key,label])=>`<button type="button" role="columnheader" data-species-sort="${key}">${label}</button>`).join('')}</div><div id="survey-species-body" role="rowgroup"></div></div>`
+      :'<p class="account-note">名前の入った記録がまだありません。</p>'}`;
+    root.appendChild(section);
+    if(!rows.length)return;
+    const byName=(a,b)=>a.label.localeCompare(b.label,'ja');
+    const sorters={name:byName,count:(a,b)=>b.count-a.count||byName(a,b),season:(a,b)=>monthDayValue(a.first.date)-monthDayValue(b.first.date)||byName(a,b),first:(a,b)=>Number(a.first.date)-Number(b.first.date)||byName(a,b)};
+    const draw=()=>{
+      $$('[data-species-sort]',section).forEach(x=>{const on=x.dataset.speciesSort===surveySpeciesSort,label=heads.find(h=>h[0]===x.dataset.speciesSort)[1];x.classList.toggle('active',on);x.setAttribute('aria-sort',on?(x.dataset.speciesSort==='count'?'descending':'ascending'):'none');x.textContent=label+(on?' ▾':'');});
+      const q=normalizeCreatureName(surveySpeciesQuery),list=rows.filter(r=>!q||r.key.includes(q)||r.records.some(o=>creatureMatches(o,q))).sort(sorters[surveySpeciesSort]||sorters.count);
+      $('#survey-species-body',section).innerHTML=list.length?list.map(r=>`<button type="button" class="ss-row" role="row" data-species="${esc(r.key)}"><span class="ss-name" role="cell"><img src="${photoUrl(r.last)}" alt=""><strong>${esc(r.label)}</strong></span><span role="cell" class="ss-count">${r.count}回</span><span role="cell">${esc(r.season)}</span><span role="cell">${esc(slashDate(r.first.date))}</span></button>`).join(''):`<p class="account-note ss-empty">「${esc(surveySpeciesQuery)}」に当てはまる生きものはいません。</p>`;
+      $$('#survey-species-body [data-species]',section).forEach(b=>b.onclick=()=>{const r=rows.find(x=>x.key===b.dataset.species);if(!r)return;if(r.records.length===1)return showObservation(r.records[0].id);
+        showModal(`${esc(spot.name)}・${esc(r.label)}`,`<div class="survey-pick-list">${r.records.slice().reverse().map(o=>`<button type="button" class="survey-pick" data-open="${esc(o.id)}"><img src="${photoUrl(o)}" alt=""><span><strong>${esc(mapRecordName(o))}</strong><small>${esc(localDateTime(o.date))}</small></span></button>`).join('')}</div>`);
+        $$('#modal-root [data-open]').forEach(x=>x.onclick=()=>showObservation(x.dataset.open));});};
+    $('#survey-species-search',section).oninput=e=>{surveySpeciesQuery=e.target.value;draw();};
+    $$('[data-species-sort]',section).forEach(b=>b.onclick=()=>{surveySpeciesSort=b.dataset.speciesSort;draw();});
+    draw();
   }
   async function surveyRecordRequest(spot,observationId,method){const body=await serverRequest(`/api/v1/survey-spots/${encodeURIComponent(spot.id)}/records/${encodeURIComponent(observationId)}`,{method});if(body.spot)upsertSurveySpot(body.spot);return body.spot;}
   // 記録を入れる：地点に位置があれば近い順、なければ新しい順。自分の記録だけ
