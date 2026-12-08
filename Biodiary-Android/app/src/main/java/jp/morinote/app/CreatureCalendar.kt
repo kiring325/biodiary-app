@@ -73,3 +73,16 @@ internal fun phenology(groups: List<CreatureGroup>, year: Int?): List<PhenologyR
         PhenologyRow(group.label, counts)
     }.filter { row -> row.counts.any { it > 0 } }
         .sortedWith(compareBy<PhenologyRow> { row -> row.counts.indexOfFirst { it > 0 } }.thenByDescending { it.counts.sum() }.thenBy { it.label })
+
+// 見つけた月（0〜11）を「7〜8月」のようにまとめる。12月と1月はつながっているとみなす（「12〜2月」）。全部の月なら「通年」
+internal fun monthRangeLabel(months: Set<Int>): String {
+    if (months.isEmpty()) return ""
+    if (months.size >= 12) return "通年"
+    val runs = mutableListOf<IntArray>()
+    (0 until 12).filter { it in months }.forEach { m ->
+        val last = runs.lastOrNull()
+        if (last != null && last[1] == m - 1) last[1] = m else runs.add(intArrayOf(m, m))
+    }
+    if (runs.size > 1 && runs.first()[0] == 0 && runs.last()[1] == 11) runs.last()[1] = runs.removeAt(0)[1]
+    return runs.joinToString("・") { (a, b) -> if (a == b) "${a + 1}月" else "${a + 1}〜${b + 1}月" }
+}

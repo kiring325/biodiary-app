@@ -76,6 +76,7 @@ internal fun Observation.ownedBy(accountId: String) = accountId.isNotBlank() && 
 
 private fun surveyDate(millis: Long) = SimpleDateFormat("yyyy年M月d日", Locale.JAPAN).format(Date(millis))
 private fun shortSurveyDate(millis: Long) = SimpleDateFormat("M/d", Locale.JAPAN).format(Date(millis))
+private fun slashSurveyDate(millis: Long) = SimpleDateFormat("yyyy/M/d", Locale.JAPAN).format(Date(millis))
 private fun surveyDateTime(millis: Long) = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.JAPAN).format(Date(millis))
 
 // 調査（定点調査）：地点の一覧と、地点ごとの年×月の写真の表
@@ -178,6 +179,7 @@ internal fun SurveyScreen(
             Text("${records.size}件の記録。行が年、列が月です。写真を押すと、その月の記録を開きます。", style = MaterialTheme.typography.bodySmall, color = Color.White)
             Spacer(Modifier.height(8.dp))
             SpotGrid(open, records, onCell = { label, items -> if (items.size == 1) onOpen(items.first().id) else monthRecords = label to items })
+            SpotSpecies(open, records, onRow = { label, items -> if (items.size == 1) onOpen(items.first().id) else monthRecords = label to items.reversed() })
         }
     }
 
@@ -320,6 +322,97 @@ private fun SpotGrid(spot: SurveySpot, records: List<Observation>, onCell: (Stri
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// 地点で見つけた生きものの一覧の1行。まとめ方は図鑑と同じ（和名→名前→学名。ひらがなとカタカナは同じ）
+private class SpotSpeciesRow(val key: String, val label: String, val records: List<Observation>) {
+    // 同じ日の記録は1回と数える
+    val count = records.map { localDate(it.dateMillis) }.distinct().size
+    val season = monthRangeLabel(records.map { localDate(it.dateMillis).monthValue - 1 }.toSet())
+    val first = records.first()
+    val last = records.last()
+}
+
+private fun spotSpeciesRows(records: List<Observation>): List<SpotSpeciesRow> =
+    records.filter { it.creatureKey().isNotEmpty() }.groupBy { it.creatureKey() }.map { (key, list) ->
+        val label = list.groupingBy { it.bookLabel() }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key
+        SpotSpeciesRow(key, label, list.sortedBy { it.dateMillis })
+    }
+
+private enum class SpotSpeciesSort(val label: String) { Name("名前"), Count("発見回数"), Season("時期"), First("初回発見日") }
+
+// 見つけた生きもの：名前・発見回数・時期・初回発見日の表。名前で探せて、見出しを押すと並べ替える
+@Composable
+private fun SpotSpecies(spot: SurveySpot, records: List<Observation>, onRow: (String, List<Observation>) -> Unit) {
+    var query by rememberSaveable(spot.id) { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(SpotSpeciesSort.Count) }
+    val rows = remember(records) { spotSpeciesRows(records) }
+    val collator = remember { java.text.Collator.getInstance(Locale.JAPANESE) }
+    val byName = Comparator<SpotSpeciesRow> { a, b -> collator.compare(a.label, b.label) }
+    val q = normalizeCreatureName(query)
+    val shown = rows.filter { row -> q.isEmpty() || row.key.contains(q) || row.records.any { it.matchesCreatureQuery(q) } }
+        .sortedWith(when (sort) {
+            SpotSpeciesSort.Name -> byName
+            SpotSpeciesSort.Count -> compareByDescending<SpotSpeciesRow> { it.count }.then(byName)
+            SpotSpeciesSort.Season -> compareBy<SpotSpeciesRow> { localDate(it.first.dateMillis).let { d -> d.monthValue * 100 + d.dayOfMonth } }.then(byName)
+            SpotSpeciesSort.First -> compareBy<SpotSpeciesRow> { it.first.dateMillis }.then(byName)
+        })
+    val nameWeight = 1f
+    val countWidth = 54.dp
+    val seasonWidth = 74.dp
+    val firstWidth = 78.dp
+    Row(Modifier.padding(top = 22.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Text("見つけた生きもの", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("${rows.size}種", color = SurveyMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
+    }
+    Text("同じ日の記録は1回と数えます。時期は、年を問わず見つけた月です。見出しを押すと並べ替え、行を押すとその生きものの記録を開きます。",
+        style = MaterialTheme.typography.bodySmall, color = Color.White)
+    if (rows.isEmpty()) {
+        Text("名前の入った記録がまだありません。", style = MaterialTheme.typography.bodySmall, color = SurveyMuted, modifier = Modifier.padding(vertical = 12.dp))
+        return
+    }
+    OutlinedTextField(query, { query = it }, label = { Text("名前・種・学名で探す") }, singleLine = true,
+        colors = readableOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+    Surface(color = SurveyCard, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .11f))) {
+        Column {
+            Row(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .03f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                SpotSpeciesSort.entries.forEach { option ->
+                    val on = option == sort
+                    val modifier = when (option) {
+                        SpotSpeciesSort.Name -> Modifier.weight(nameWeight)
+                        SpotSpeciesSort.Count -> Modifier.width(countWidth)
+                        SpotSpeciesSort.Season -> Modifier.width(seasonWidth)
+                        SpotSpeciesSort.First -> Modifier.width(firstWidth)
+                    }
+                    Text(option.label + if (on) " ▾" else "", color = if (on) SurveyGold else Color(0xFFDFE6D6), fontSize = 11.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
+                        modifier = modifier.clip(RoundedCornerShape(6.dp)).clickable { sort = option }.padding(vertical = 8.dp)
+                            .semantics { contentDescription = "${option.label}で並べ替える" + if (on) "（選択中）" else "" })
+                }
+            }
+            if (shown.isEmpty()) {
+                Text("「$query」に当てはまる生きものはいません。", color = SurveyMuted, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+            }
+            shown.forEach { row ->
+                Row(Modifier.fillMaxWidth().clickable { onRow("${spot.name}・${row.label}", row.records) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .semantics { contentDescription = "${row.label}、${row.count}回、${row.season}、初回 ${surveyDate(row.first.dateMillis)}" },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(nameWeight), verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(model = File(row.last.photoPath), contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF29301A)))
+                        Text(row.label, color = SurveyGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp))
+                    }
+                    Text("${row.count}回", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(countWidth))
+                    Text(row.season, color = Color.White, fontSize = 12.sp, modifier = Modifier.width(seasonWidth))
+                    Text(slashSurveyDate(row.first.dateMillis), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(firstWidth))
                 }
             }
         }
