@@ -185,7 +185,7 @@ def initialize_database() -> None:
                 PRIMARY KEY(announcement_id, account_id)
             );
             -- 定点調査の地点。記録は ID だけを持つ（共有していない記録は端末にしかないため）。
-            -- visibility はメンバーがいなければ 'private'、招待したメンバーがいれば 'members'
+            -- visibility は今は 'private' だけ。あとでコミュニティと共有できるようにするための欄
             CREATE TABLE IF NOT EXISTS survey_spots (
                 id TEXT PRIMARY KEY,
                 owner_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -205,25 +205,6 @@ def initialize_database() -> None:
                 added_by TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
                 added_at INTEGER NOT NULL,
                 PRIMARY KEY(spot_id, observation_id)
-            );
-            -- 地点に招待したメンバー（作った人は入れない）。同じコミュニティの人だけ。メンバーは自分の記録を入れられる
-            CREATE TABLE IF NOT EXISTS survey_spot_members (
-                spot_id TEXT NOT NULL REFERENCES survey_spots(id) ON DELETE CASCADE,
-                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-                added_at INTEGER NOT NULL,
-                PRIMARY KEY(spot_id, account_id)
-            );
-            CREATE INDEX IF NOT EXISTS survey_spot_members_account ON survey_spot_members(account_id);
-            -- 地点に招待されたときの通知。いいね・コメントの通知（notifications）は記録に結びつくので別にする。
-            -- 古いアプリは通知の一覧の surveyInvites を読まないので、知らない種類の通知で表示が崩れることもない
-            CREATE TABLE IF NOT EXISTS survey_notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                recipient_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-                actor_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-                spot_id TEXT NOT NULL REFERENCES survey_spots(id) ON DELETE CASCADE,
-                created_at INTEGER NOT NULL,
-                read_at INTEGER,
-                UNIQUE(recipient_id, spot_id)
             );
             """
         )
@@ -436,8 +417,6 @@ def signed_request_allowed(account: sqlite3.Row) -> bool:
     if re.fullmatch(r"/api/v1/survey-spots/[A-Za-z0-9_-]{1,80}", path):
         return method in ("PATCH", "DELETE")
     if re.fullmatch(r"/api/v1/survey-spots/[A-Za-z0-9_-]{1,80}/records/[A-Za-z0-9_-]{1,80}", path):
-        return method in ("PUT", "DELETE")
-    if re.fullmatch(r"/api/v1/survey-spots/[A-Za-z0-9_-]{1,80}/members/BD-[A-F0-9]{8,12}", path):
         return method in ("PUT", "DELETE")
     if path == "/api/v1/observations":
         return method in ("GET", "POST")
@@ -1130,45 +1109,13 @@ def mark_announcements_read(connection, ids, now) -> None:
         [g.account["id"], now, my_community(), *params])
 
 
-SURVEY_INVITE_LIMIT = 20
-# 今もメンバーでいる地点の招待だけを出す（作った人と同じコミュニティにいるときだけ）
-VISIBLE_SURVEY_INVITE = """n.recipient_id = ? AND EXISTS (SELECT 1 FROM survey_spot_members m JOIN survey_spots s ON s.id = m.spot_id
-    JOIN accounts o ON o.id = s.owner_id WHERE m.spot_id = n.spot_id AND m.account_id = n.recipient_id AND o.community_id = ?)"""
-
-
-def survey_invite_unread_count(connection) -> int:
-    return connection.execute("SELECT COUNT(*) FROM survey_notifications n WHERE " + VISIBLE_SURVEY_INVITE + " AND n.read_at IS NULL",
-                              (g.account["id"], my_community())).fetchone()[0]
-
-
-def list_survey_invites(connection) -> list[dict[str, Any]]:
-    rows = connection.execute("""SELECT n.*, s.name AS spot_name FROM survey_notifications n JOIN survey_spots s ON s.id = n.spot_id
-        WHERE """ + VISIBLE_SURVEY_INVITE + " ORDER BY n.created_at DESC, n.id DESC LIMIT ?",
-        (g.account["id"], my_community(), SURVEY_INVITE_LIMIT)).fetchall()
-    items = []
-    for row in rows:
-        actor = connection.execute("SELECT * FROM accounts WHERE id = ?", (row["actor_id"],)).fetchone()
-        items.append({"id": row["id"], "kind": "survey_invite", "spotId": row["spot_id"], "spotName": row["spot_name"],
-                      "createdAt": row["created_at"], "read": row["read_at"] is not None,
-                      "actor": account_json(actor) if actor else None})
-    return items
-
-
-def mark_survey_invites_read(connection, ids, now) -> None:
-    """自分あての招待の通知を既読にする。ids が None ならすべて。"""
-    clause = (" AND id IN (" + ",".join("?" for _ in ids) + ")") if ids is not None else ""
-    connection.execute("UPDATE survey_notifications SET read_at = ? WHERE recipient_id = ? AND read_at IS NULL" + clause,
-                       [now, g.account["id"], *(ids or [])])
-
-
 def notification_counts(connection):
     row = connection.execute("""SELECT COUNT(CASE WHEN n.read_at IS NULL THEN 1 END) AS unread,
         COALESCE(MAX(n.id), 0) AS newest FROM notifications n
         JOIN observations o ON o.id = n.observation_id WHERE n.recipient_id = ? AND """ + shared_in_my_community("o"),
         (g.account["id"], my_community())).fetchone()
     return {"unreadCount": row["unread"], "newestId": row["newest"],
-            "announcementUnreadCount": announcement_unread_count(connection),
-            "surveyInviteUnreadCount": survey_invite_unread_count(connection)}
+            "announcementUnreadCount": announcement_unread_count(connection)}
 
 
 @app.get("/api/v1/notifications")
@@ -1199,7 +1146,7 @@ def list_notifications():
             "commentBody": (row["body"] or "")[:120] if not row["deleted_at"] else "",
             "createdAt": row["created_at"], "read": row["read_at"] is not None,
             "actor": account_json(actor) if actor else None})
-    extra = {"announcements": list_announcements(connection), "surveyInvites": list_survey_invites(connection)} if before is None else {}
+    extra = {"announcements": list_announcements(connection)} if before is None else {}
     return jsonify(notifications=items, hasMore=len(rows) > limit, **extra,
                    nextBefore=page[-1]["id"] if len(rows) > limit else None, **notification_counts(connection))
 
@@ -1222,14 +1169,12 @@ def read_notifications():
             AND read_at IS NULL AND observation_id IN (SELECT id FROM observations WHERE """ + shared_in_my_community() + ")",
             (now, g.account["id"], through, my_community()))
         mark_announcements_read(connection, None, now)
-        mark_survey_invites_read(connection, None, now)
     else:
         def valid_ids(value):
             return isinstance(value, list) and 1 <= len(value) <= 100 and all(type(i) is int and i >= 1 for i in value)
-        ids, announcement_ids, invite_ids = payload.get("ids"), payload.get("announcementIds"), payload.get("surveyInviteIds")
-        if (ids is None and announcement_ids is None and invite_ids is None) or (ids is not None and not valid_ids(ids)) \
-                or (announcement_ids is not None and not valid_ids(announcement_ids)) \
-                or (invite_ids is not None and not valid_ids(invite_ids)):
+        ids, announcement_ids = payload.get("ids"), payload.get("announcementIds")
+        if (ids is None and announcement_ids is None) or (ids is not None and not valid_ids(ids)) \
+                or (announcement_ids is not None and not valid_ids(announcement_ids)):
             return json_error("通知の指定が正しくありません", 400)
         if ids:
             marks = ",".join("?" for _ in ids)
@@ -1237,8 +1182,6 @@ def read_notifications():
                                [now, g.account["id"], *ids])
         if announcement_ids:
             mark_announcements_read(connection, announcement_ids, now)
-        if invite_ids:
-            mark_survey_invites_read(connection, invite_ids, now)
     connection.commit()
     return jsonify(**notification_counts(connection))
 
@@ -1398,44 +1341,17 @@ def observation_oshi(observation_id: str):
 
 
 # ---- 定点調査の地点 ----
-# 地点は作った人のもの。作った人は同じコミュニティのメンバーを招待でき、招待された人は地点を見て、自分の記録を入れられる。
-# 地点の名前・メモ・位置の変更と削除、メンバーの招待は作った人だけ。メンバーは自分で抜けられる
 SURVEY_SPOT_LIMIT = 200
 SURVEY_RECORD_LIMIT = 5000
-SURVEY_MEMBER_LIMIT = 50
 SURVEY_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
-ACCOUNT_CODE = re.compile(r"BD-[A-F0-9]{8,12}")
-
-
-def survey_person_json(row: sqlite3.Row) -> dict[str, Any]:
-    return {"accountId": row["account_code"], "displayName": row["display_name"], "loginName": row["login_name"],
-            "avatarUrl": account_json(row)["avatarUrl"], "avatarUpdatedAt": row["avatar_updated_at"]}
-
-
-def survey_spot_members(connection: sqlite3.Connection, spot: sqlite3.Row) -> list[sqlite3.Row]:
-    """地点のメンバー。作った人と同じコミュニティにいて、参加している人だけ（コミュニティを移った人は外す）。"""
-    return connection.execute(
-        """SELECT a.* FROM survey_spot_members m JOIN accounts a ON a.id = m.account_id
-           WHERE m.spot_id = ? AND a.community_joined = 1
-             AND a.community_id = (SELECT community_id FROM accounts WHERE id = ?)
-           ORDER BY m.added_at, a.account_code""", (spot["id"], spot["owner_id"])).fetchall()
 
 
 def survey_spot_json(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
-    records = connection.execute(
-        """SELECT r.observation_id, a.account_code FROM survey_spot_records r LEFT JOIN accounts a ON a.id = r.added_by
-           WHERE r.spot_id = ? ORDER BY r.added_at, r.observation_id""", (row["id"],)).fetchall()
-    owner = connection.execute("SELECT * FROM accounts WHERE id = ?", (row["owner_id"],)).fetchone()
-    members = survey_spot_members(connection, row)
+    ids = [item["observation_id"] for item in connection.execute(
+        "SELECT observation_id FROM survey_spot_records WHERE spot_id = ? ORDER BY added_at, observation_id", (row["id"],))]
     return {"id": row["id"], "name": row["name"], "memo": row["memo"],
             "latitude": row["latitude"], "longitude": row["longitude"], "visibility": row["visibility"],
-            "createdAt": row["created_at"], "updatedAt": row["updated_at"],
-            "observationIds": [item["observation_id"] for item in records],
-            # 記録ごとに、入れた人のアカウントID（メンバーが外せるのは自分の入れた記録だけ）
-            "addedBy": {item["observation_id"]: item["account_code"] or "" for item in records},
-            "owner": survey_person_json(owner) if owner else None,
-            "isOwner": row["owner_id"] == g.account["id"],
-            "members": [survey_person_json(member) for member in members]}
+            "createdAt": row["created_at"], "updatedAt": row["updated_at"], "observationIds": ids}
 
 
 def validate_survey_spot(payload: Any, partial: bool) -> dict[str, Any] | None:
@@ -1469,36 +1385,12 @@ def own_survey_spot(connection: sqlite3.Connection, spot_id: str) -> sqlite3.Row
     return connection.execute("SELECT * FROM survey_spots WHERE id = ? AND owner_id = ?", (spot_id, g.account["id"])).fetchone()
 
 
-def survey_spot_row(connection: sqlite3.Connection, spot_id: str) -> sqlite3.Row:
-    return connection.execute("SELECT * FROM survey_spots WHERE id = ?", (spot_id,)).fetchone()
-
-
-def visible_survey_spot(connection: sqlite3.Connection, spot_id: str) -> sqlite3.Row | None:
-    """自分が作った地点か、招待されている地点（作った人と同じコミュニティにいるときだけ）。"""
-    return connection.execute(
-        """SELECT s.* FROM survey_spots s WHERE s.id = ? AND (s.owner_id = ? OR EXISTS (
-               SELECT 1 FROM survey_spot_members m JOIN accounts o ON o.id = s.owner_id
-               WHERE m.spot_id = s.id AND m.account_id = ? AND o.community_id = ?))""",
-        (spot_id, g.account["id"], g.account["id"], my_community())).fetchone()
-
-
-def refresh_survey_visibility(connection: sqlite3.Connection, spot_id: str, now: int) -> None:
-    connection.execute(
-        """UPDATE survey_spots SET updated_at = ?, visibility = CASE WHEN EXISTS (
-               SELECT 1 FROM survey_spot_members WHERE spot_id = ?) THEN 'members' ELSE 'private' END WHERE id = ?""",
-        (now, spot_id, spot_id))
-
-
 @app.route("/api/v1/survey-spots", methods=["GET", "POST"])
 @require_account
 def survey_spots():
     connection = get_db()
     if request.method == "GET":
-        rows = connection.execute(
-            """SELECT s.* FROM survey_spots s WHERE s.owner_id = ? OR s.id IN (
-                   SELECT m.spot_id FROM survey_spot_members m JOIN survey_spots t ON t.id = m.spot_id
-                   JOIN accounts o ON o.id = t.owner_id WHERE m.account_id = ? AND o.community_id = ?)
-               ORDER BY s.created_at, s.id""", (g.account["id"], g.account["id"], my_community())).fetchall()
+        rows = connection.execute("SELECT * FROM survey_spots WHERE owner_id = ? ORDER BY created_at, id", (g.account["id"],)).fetchall()
         return jsonify(spots=[survey_spot_json(connection, row) for row in rows])
     payload = request.get_json(silent=True)
     values = validate_survey_spot(payload, partial=False)
@@ -1528,8 +1420,6 @@ def survey_spot_detail(spot_id: str):
     connection = get_db()
     row = own_survey_spot(connection, spot_id)
     if row is None:
-        if visible_survey_spot(connection, spot_id) is not None:
-            return json_error("地点を直したり消したりできるのは、作った人だけです", 403)
         return json_error("地点が見つかりません", 404)
     if request.method == "DELETE":
         connection.execute("DELETE FROM survey_spots WHERE id = ?", (spot_id,))
@@ -1550,19 +1440,12 @@ def survey_spot_detail(spot_id: str):
 @require_account
 def survey_spot_record(spot_id: str, observation_id: str):
     connection = get_db()
-    spot = visible_survey_spot(connection, spot_id)
-    if spot is None:
+    if own_survey_spot(connection, spot_id) is None:
         return json_error("地点が見つかりません", 404)
     if not SURVEY_ID.fullmatch(observation_id):
         return json_error("記録のIDが正しくありません", 400)
-    is_owner = spot["owner_id"] == g.account["id"]
     now = int(time.time() * 1000)
     if request.method == "PUT":
-        # メンバーのいる地点には、ほかの人にも見えるよう、自分が共有した記録だけを入れられる
-        if not is_owner or survey_spot_members(connection, spot):
-            record = connection.execute("SELECT owner_id, shared FROM observations WHERE id = ?", (observation_id,)).fetchone()
-            if record is None or record["owner_id"] != g.account["id"] or not record["shared"]:
-                return json_error("メンバーのいる地点には、コミュニティに共有した自分の記録だけを入れられます", 400)
         count = connection.execute("SELECT COUNT(*) FROM survey_spot_records WHERE spot_id = ?", (spot_id,)).fetchone()[0]
         if count >= SURVEY_RECORD_LIMIT:
             return json_error(f"1か所に入れられる記録は{SURVEY_RECORD_LIMIT}件までです", 400)
@@ -1571,67 +1454,10 @@ def survey_spot_record(spot_id: str, observation_id: str):
                ON CONFLICT(spot_id, observation_id) DO NOTHING""",
             (spot_id, observation_id, g.account["id"], now))
     else:
-        added = connection.execute("SELECT added_by FROM survey_spot_records WHERE spot_id = ? AND observation_id = ?",
-                                   (spot_id, observation_id)).fetchone()
-        if added is not None and not is_owner and added["added_by"] != g.account["id"]:
-            return json_error("ほかの人が入れた記録は外せません", 403)
         connection.execute("DELETE FROM survey_spot_records WHERE spot_id = ? AND observation_id = ?", (spot_id, observation_id))
     connection.execute("UPDATE survey_spots SET updated_at = ? WHERE id = ?", (now, spot_id))
     connection.commit()
-    return jsonify(spot=survey_spot_json(connection, survey_spot_row(connection, spot_id)))
-
-
-@app.route("/api/v1/survey-spots/<spot_id>/members/<account_code>", methods=["PUT", "DELETE"])
-@require_account
-def survey_spot_member(spot_id: str, account_code: str):
-    """PUT：作った人がメンバーを招待する。DELETE：作った人がメンバーを外す、またはメンバーが自分で抜ける。"""
-    connection = get_db()
-    spot = visible_survey_spot(connection, spot_id)
-    if spot is None:
-        return json_error("地点が見つかりません", 404)
-    if not ACCOUNT_CODE.fullmatch(account_code):
-        return json_error("アカウントIDが正しくありません", 400)
-    is_owner = spot["owner_id"] == g.account["id"]
-    now = int(time.time() * 1000)
-    if request.method == "PUT":
-        if not is_owner:
-            return json_error("メンバーを招待できるのは、地点を作った人だけです", 403)
-        target = connection.execute("SELECT * FROM accounts WHERE account_code = ?", (account_code,)).fetchone()
-        if target is None or not target["community_joined"] or (target["community_id"] or "default") != my_community():
-            return json_error("同じコミュニティのメンバーだけを招待できます", 404)
-        if target["id"] == g.account["id"]:
-            return json_error("自分は招待できません", 400)
-        count = len(survey_spot_members(connection, spot))
-        if count >= SURVEY_MEMBER_LIMIT:
-            return json_error(f"1か所のメンバーは{SURVEY_MEMBER_LIMIT}人までです", 400)
-        added = connection.execute(
-            """INSERT INTO survey_spot_members(spot_id, account_id, added_at) VALUES (?, ?, ?)
-               ON CONFLICT(spot_id, account_id) DO NOTHING""", (spot_id, target["id"], now)).rowcount
-        if added:
-            # 招待された人に通知する。外されたあとにもう一度招待されたときは、未読の新しい通知にする
-            connection.execute(
-                """INSERT INTO survey_notifications(recipient_id, actor_id, spot_id, created_at) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(recipient_id, spot_id) DO UPDATE SET actor_id = excluded.actor_id,
-                   created_at = excluded.created_at, read_at = NULL""", (target["id"], g.account["id"], spot_id, now))
-        refresh_survey_visibility(connection, spot_id, now)
-        connection.commit()
-        return jsonify(spot=survey_spot_json(connection, survey_spot_row(connection, spot_id)))
-    leaving = account_code == g.account["account_code"]
-    if leaving and is_owner:
-        return json_error("作った人は地点から抜けられません。いらなくなったら地点を削除してください", 400)
-    if not is_owner and not leaving:
-        return json_error("ほかのメンバーを外せるのは、地点を作った人だけです", 403)
-    # 抜けた人・外した人が入れた記録も地点から外し、招待の通知も消す（記録そのものは消えない）
-    target = connection.execute("SELECT id FROM accounts WHERE account_code = ?", (account_code,)).fetchone()
-    if target is not None and target["id"] != spot["owner_id"]:
-        connection.execute("DELETE FROM survey_spot_members WHERE spot_id = ? AND account_id = ?", (spot_id, target["id"]))
-        connection.execute("DELETE FROM survey_spot_records WHERE spot_id = ? AND added_by = ?", (spot_id, target["id"]))
-        connection.execute("DELETE FROM survey_notifications WHERE spot_id = ? AND recipient_id = ?", (spot_id, target["id"]))
-    refresh_survey_visibility(connection, spot_id, now)
-    connection.commit()
-    if leaving:
-        return jsonify(left=True)
-    return jsonify(spot=survey_spot_json(connection, survey_spot_row(connection, spot_id)))
+    return jsonify(spot=survey_spot_json(connection, own_survey_spot(connection, spot_id)))
 
 
 @app.get("/api/v1/observations/<observation_id>/photo")

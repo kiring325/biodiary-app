@@ -33,14 +33,12 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-internal fun NotificationBell(session: BiodiarySession?, members: List<CommunityMember>, onObservation: (Observation) -> Unit,
-    onSurveySpot: (String) -> Unit = {}) {
-    key(session?.token) { NotificationBellContent(session, members, onObservation, onSurveySpot) }
+internal fun NotificationBell(session: BiodiarySession?, members: List<CommunityMember>, onObservation: (Observation) -> Unit) {
+    key(session?.token) { NotificationBellContent(session, members, onObservation) }
 }
 
 @Composable
-private fun NotificationBellContent(session: BiodiarySession?, members: List<CommunityMember>, onObservation: (Observation) -> Unit,
-    onSurveySpot: (String) -> Unit) {
+private fun NotificationBellContent(session: BiodiarySession?, members: List<CommunityMember>, onObservation: (Observation) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -52,16 +50,12 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
     var announcementUnread by remember { mutableStateOf(0) }
     var announcements by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var openAnnouncement by remember { mutableStateOf<Long?>(null) }
-    // 調査の地点への招待（押すとその地点のページを開く）
-    var surveyInviteUnread by remember { mutableStateOf(0) }
-    var surveyInvites by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    val totalUnread = unread + announcementUnread + surveyInviteUnread
+    val totalUnread = unread + announcementUnread
     var newest by remember { mutableLongStateOf(0) }
     var before by remember { mutableStateOf<Long?>(null) }
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     val currentOnObservation by rememberUpdatedState(onObservation)
-    val currentOnSurveySpot by rememberUpdatedState(onSurveySpot)
     val gold = Color(0xFFD9D917)
     val bell = remember {
         ImageVector.Builder("通知", 24.dp, 24.dp, 24f, 24f).apply {
@@ -80,7 +74,6 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
     fun applyCounts(response: JSONObject) {
         unread = response.optInt("unreadCount").coerceAtLeast(0)
         announcementUnread = response.optInt("announcementUnreadCount").coerceAtLeast(0)
-        surveyInviteUnread = response.optInt("surveyInviteUnreadCount").coerceAtLeast(0)
     }
 
     suspend fun load(cursor: Long? = null) {
@@ -94,9 +87,6 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
             applyCounts(response)
             if (cursor == null) response.optJSONArray("announcements")?.let { list ->
                 announcements = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
-            }
-            if (cursor == null) response.optJSONArray("surveyInvites")?.let { list ->
-                surveyInvites = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
             }
             newest = response.optLong("newestId")
             before = response.optLong("nextBefore").takeIf { response.optBoolean("hasMore") && it > 0 }
@@ -133,7 +123,7 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                     Text("未読${totalUnread}件", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(colors = readableTextButtonColors(), enabled = !busy, onClick = { scope.launch { load() } }) { Text("更新") }
-                        TextButton(colors = readableTextButtonColors(), enabled = !busy && ((unread > 0 && newest > 0) || announcementUnread > 0 || surveyInviteUnread > 0), onClick = {
+                        TextButton(colors = readableTextButtonColors(), enabled = !busy && ((unread > 0 && newest > 0) || announcementUnread > 0), onClick = {
                             scope.launch {
                                 busy = true; error = ""
                                 val snapshot = newest
@@ -141,7 +131,6 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                                     val result = BiodiaryApi.readNotifications(session, throughId = snapshot)
                                     applyCounts(result)
                                     announcements = announcements.map { JSONObject(it.toString()).put("read", true) }
-                                    surveyInvites = surveyInvites.map { JSONObject(it.toString()).put("read", true) }
                                     rows = rows.map { if (it.getLong("id") <= snapshot) JSONObject(it.toString()).put("read", true) else it }
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { error = e.message ?: "既読にできませんでした" }
@@ -151,7 +140,7 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color.White)
                     if (error.isNotBlank()) Text(error, color = Color(0xFFFF9B9B), style = MaterialTheme.typography.bodySmall)
-                    if (loaded && rows.isEmpty() && announcements.isEmpty() && surveyInvites.isEmpty() && !busy) Text("通知はまだありません。")
+                    if (loaded && rows.isEmpty() && announcements.isEmpty() && !busy) Text("通知はまだありません。")
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 410.dp)) {
                         items(announcements, key = { "announcement-" + it.getLong("id") }) { item ->
                             val id = item.getLong("id")
@@ -184,39 +173,6 @@ private fun NotificationBellContent(session: BiodiarySession?, members: List<Com
                                 Text(SimpleDateFormat("M/d HH:mm", Locale.JAPAN).format(Date(item.optLong("createdAt"))) +
                                     if (expanded) "" else "・タップで全文を表示", style = MaterialTheme.typography.labelSmall)
                             }
-                        }
-                        items(surveyInvites, key = { "survey-invite-" + it.getLong("id") }) { item ->
-                            val id = item.getLong("id")
-                            val read = item.optBoolean("read")
-                            val actor = item.optJSONObject("actor") ?: JSONObject()
-                            val member = members.firstOrNull { it.accountId == actor.optString("accountId") }
-                            val name = member?.displayName?.takeIf(String::isNotBlank) ?: actor.optString("displayName").ifBlank { actor.optString("loginName", "メンバー") }
-                            Row(Modifier.fillMaxWidth().background(if (read) Color.Transparent else gold.copy(alpha = .08f))
-                                .clickable(enabled = !busy, onClickLabel = "招待された地点を開く") {
-                                    if (!read) scope.launch {
-                                        surveyInvites = surveyInvites.map { if (it.getLong("id") == id) JSONObject(it.toString()).put("read", true) else it }
-                                        surveyInviteUnread = (surveyInviteUnread - 1).coerceAtLeast(0)
-                                        try { applyCounts(BiodiaryApi.readNotifications(session, surveyInviteIds = listOf(id))) }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (e: Exception) { error = e.message ?: "招待を既読にできませんでした" }
-                                    }
-                                    open = false
-                                    currentOnSurveySpot(item.optString("spotId"))
-                                }.padding(vertical = 10.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF3B663B)), contentAlignment = Alignment.Center) {
-                                    if (member?.avatarPath?.let { File(it).isFile } == true) AsyncImage(File(member.avatarPath), null,
-                                        contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    else Text(name.firstOrNull()?.uppercase() ?: "?")
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("${name}さんが調査の地点に招待しました", style = MaterialTheme.typography.bodySmall)
-                                    Text(item.optString("spotName"), color = gold, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(SimpleDateFormat("M/d HH:mm", Locale.JAPAN).format(Date(item.optLong("createdAt"))) + "・タップで地点を開く",
-                                        style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (!read) Box(Modifier.padding(top = 6.dp).size(7.dp).clip(CircleShape).background(gold))
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = .12f))
                         }
                         items(rows, key = { it.getLong("id") }) { item ->
                             val actor = item.optJSONObject("actor") ?: JSONObject()

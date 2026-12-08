@@ -97,7 +97,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -522,23 +521,6 @@ private fun NatureAlbumApp() {
         }
     }
     val surveyState = rememberSurveyState(serverSession)
-    // 調査の画面から、メンバーのいる地点に入れる記録を共有できるようにする。招待に使うメンバーの一覧も渡す
-    SideEffect {
-        surveyState?.communityMembers = communityMembers.toList()
-        surveyState?.shareRecords = { records ->
-            val activeSession = serverSession ?: error("ログインしてください")
-            check(activeSession.communityMember) { "共有するにはコミュニティへの参加が必要です" }
-            val ownName = communityMembers.firstOrNull { it.accountId == activeSession.accountId }
-                ?.let { it.displayName.ifBlank { it.loginName } }.orEmpty()
-            records.filterNot { it.isShared }.forEach { target ->
-                BiodiaryApi.setObservationShared(activeSession, target, true, userTagGroups.toList())
-                val updated = target.copy(isShared = true, ownerAccountId = activeSession.accountId, ownerLoginName = ownName.ifBlank { target.ownerLoginName })
-                ObservationStore.update(context, updated)
-                val index = observations.indexOfFirst { it.id == target.id }
-                if (index >= 0) observations[index] = updated
-            }
-        }
-    }
     var surveyRecordId by remember { mutableStateOf<String?>(null) }
     // 地図にも地点を出すので、調査の画面を開く前から読んでおく（読めなければ端末に残した地点を出す）
     LaunchedEffect(surveyState) { surveyState?.let { if (!it.loaded) it.refresh() } }
@@ -608,12 +590,6 @@ private fun NatureAlbumApp() {
                 profileId = null
                 selectedTab = MainTab.ENCYCLOPEDIA
                 detailId = observation.id
-            }, onSurveySpot = { spotId ->
-                // 招待された地点は、地点の一覧を読み直してから開く
-                surveyState?.let { state -> scope.launch { state.refresh() } }
-                profileId = null
-                surveyOpenRequest = spotId
-                selectedTab = MainTab.SURVEY
             })
             TextButton(colors = readableTextButtonColors(), onClick = { showReleaseHistory = true }) {
                 Text("ver${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium, color = Color.White)
