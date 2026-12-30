@@ -117,6 +117,16 @@
         const visibleCenter = L.point((insets.left + size.x - insets.right) / 2, (insets.top + size.y - insets.bottom) / 2);
         map.setView(map.unproject(photo.add(size.divideBy(2)).subtract(visibleCenter), zoom), zoom);
       };
+      // 渡した場所がすべて、見えている範囲に入るようにする。写真は場所の点から右上に出るので、上と右を広めに空ける
+      window.moriFit = points => {
+        if (!points.length) return;
+        const size = map.getSize();
+        const roomy = size.y - insets.top - insets.bottom > 160 && size.x - insets.left - insets.right > 160;
+        map.fitBounds(L.latLngBounds(points), { maxZoom: 14, ...(roomy ? {
+          paddingTopLeft: [insets.left + 20, insets.top + 60],
+          paddingBottomRight: [insets.right + 70, insets.bottom + 20]
+        } : {}) });
+      };
       const markers = new Map();
       let selectedPin = '';
       window.moriSelectPin = id => {

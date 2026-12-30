@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,13 +97,49 @@ internal object PlaceSearch {
     }
 }
 
-// 地図の上の地名検索。候補が1つならそのまま移動し、複数なら候補を並べて選んでもらう
+// 地図の検索で出す生きもの。key は1種類（図鑑と同じまとめ方）、query は名前・学名・属・科に含むもの。chip は選んだあとの絞り込みの名前
+internal data class CreatureCandidate(val label: String, val count: Int, val key: String = "", val query: String = "", val chip: String = label) {
+    fun matches(observation: Observation): Boolean {
+        val creature = observation.mapCreatureKey()
+        return creature.isNotEmpty() && if (key.isNotEmpty()) creature == key else observation.matchesCreatureQuery(query)
+    }
+}
+// note は、記録はあるのに今の絞り込みでは出せないときの説明
+internal class CreatureSearchResult(val items: List<CreatureCandidate>, val note: String = "")
+
+private fun Observation.mapCreatureKey(): String = if (instant) "" else creatureKey()
+
+// ほかの絞り込みに合う記録だけを数え、2種類以上あれば先頭に「すべて」を出す
+internal fun findCreatures(text: String, observations: List<Observation>, matchesFilters: (Observation) -> Boolean): CreatureSearchResult {
+    val query = normalizeCreatureName(text)
+    val hits = if (query.isEmpty()) emptyList() else observations.filter { it.mapCreatureKey().isNotEmpty() && it.matchesCreatureQuery(query) }
+    val shown = hits.filter(matchesFilters)
+    if (shown.isEmpty()) return CreatureSearchResult(emptyList(),
+        if (hits.isEmpty()) "" else "「$text」の記録はありますが、今の絞り込みでは表示されません。")
+    val creatures = shown.groupBy { it.mapCreatureKey() }.map { (key, records) ->
+        // 見出しには、いちばん多く使われている書き方を出す
+        val label = records.groupingBy { it.bookLabel() }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first().key
+        CreatureCandidate(label, records.size, key = key)
+    }.sortedWith(compareByDescending<CreatureCandidate> { it.count }.thenBy { it.label })
+    return CreatureSearchResult(
+        if (creatures.size < 2) creatures
+        else listOf(CreatureCandidate("「$text」を含むすべて", shown.size, query = query, chip = "「$text」")) + creatures.take(8),
+    )
+}
+
+// 地図の上と、記録の編集画面の検索。地名の候補が1つならそのまま選び、複数なら候補を並べて選んでもらう
+// findCreatures を渡すと、記録した生きものの名前でも探せる（通信しないので、地名の結果を待たずに先に並べる）
 // floating=true は地図の上に浮かせるとき（地図が透けないよう、入力欄とボタンに暗い背景を付ける）。trailing は同じ行の右端に足すボタン
 @Composable
 internal fun PlaceSearchBar(
     onSelect: (PlaceCandidate) -> Unit,
     modifier: Modifier = Modifier,
     floating: Boolean = false,
+    placeholder: String = "地名で場所を探す",
+    onSearch: () -> Unit = {},
+    findCreatures: ((String) -> CreatureSearchResult)? = null,
+    onCreature: (CreatureCandidate) -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -110,28 +148,44 @@ internal fun PlaceSearchBar(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var candidates by remember { mutableStateOf<List<PlaceCandidate>>(emptyList()) }
+    var creatures by remember { mutableStateOf<List<CreatureCandidate>>(emptyList()) }
+    // 待っているあいだに候補を選んだ・閉じたときは、あとから届いた地名の結果を出さない
+    var searchVersion by remember { mutableLongStateOf(0L) }
     var lastSearchAt by remember { mutableLongStateOf(0L) }
+    fun close() { searchVersion += 1; candidates = emptyList(); creatures = emptyList() }
     fun choose(candidate: PlaceCandidate) {
-        candidates = emptyList(); message = ""
+        close(); message = ""
         onSelect(candidate)
     }
     fun runSearch() {
         val text = query.trim()
         if (text.isEmpty() || busy) return
-        if (System.currentTimeMillis() - lastSearchAt < 1_100) { message = "少し待ってから、もう一度検索してください。"; return }
-        lastSearchAt = System.currentTimeMillis()
         focus.clearFocus()
-        busy = true; message = ""; candidates = emptyList()
+        close(); message = ""
+        onSearch()
+        val version = searchVersion
+        val found = findCreatures?.invoke(text)
+        val note = found?.note.orEmpty()
+        creatures = found?.items.orEmpty()
+        if (System.currentTimeMillis() - lastSearchAt < 1_100) {
+            if (creatures.isEmpty()) message = "少し待ってから、もう一度検索してください。"
+            return
+        }
+        lastSearchAt = System.currentTimeMillis()
+        busy = true
         scope.launch {
             runCatching { PlaceSearch.search(text) }
-                .onSuccess { found ->
-                    when (found.size) {
-                        0 -> message = "「$text」は見つかりませんでした。別の書き方で試してください。"
-                        1 -> choose(found.first())
-                        else -> candidates = found
+                .onSuccess { places ->
+                    if (version == searchVersion) when {
+                        places.isEmpty() -> if (creatures.isEmpty()) message = note.ifBlank {
+                            if (findCreatures != null) "「$text」に合う生きものの記録も地名も見つかりませんでした。別の書き方で試してください。"
+                            else "「$text」は見つかりませんでした。別の書き方で試してください。"
+                        }
+                        places.size == 1 && creatures.isEmpty() && note.isBlank() -> choose(places.first())
+                        else -> { candidates = places; message = note }
                     }
                 }
-                .onFailure { message = it.message ?: "地名を検索できませんでした。通信状態を確認してください。" }
+                .onFailure { if (version == searchVersion) message = note.ifBlank { it.message ?: "地名を検索できませんでした。通信状態を確認してください。" } }
             busy = false
         }
     }
@@ -139,7 +193,7 @@ internal fun PlaceSearchBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("地名で地図を移動") },
+                placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                 colors = readableOutlinedTextFieldColors(),
@@ -167,25 +221,40 @@ internal fun PlaceSearchBar(
                 if (floating) Modifier.background(Color(0xEE181A14), RoundedCornerShape(10.dp)).padding(horizontal = 11.dp, vertical = 7.dp) else Modifier
             ))
         }
-        if (candidates.isNotEmpty()) {
+        if (candidates.isNotEmpty() || creatures.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF141611), contentColor = Color.White),
             ) {
-                Text("候補から選んでください", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD9D917),
+              // 候補が多いときも地図の上からはみ出さないように、地図の上では中だけを送れるようにする
+              Column(if (floating) Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()) else Modifier) {
+                if (creatures.isNotEmpty()) Text("生きものの記録", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD9D917),
+                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 2.dp))
+                creatures.forEachIndexed { index, creature ->
+                    if (index > 0) HorizontalDivider(color = Color.White.copy(alpha = .12f))
+                    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "${creature.label}の記録を地図に表示") {
+                        close(); message = ""; query = ""
+                        onCreature(creature)
+                    }.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                        Text(creature.label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text("${creature.count}件の記録を地図に表示", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .75f))
+                    }
+                }
+                if (candidates.isNotEmpty()) Text(if (creatures.isEmpty()) "候補から選んでください" else "場所", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD9D917),
                     modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 2.dp))
                 candidates.forEachIndexed { index, candidate ->
                     if (index > 0) HorizontalDivider(color = Color.White.copy(alpha = .12f))
-                    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "${candidate.name}へ移動") { choose(candidate) }
+                    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "${candidate.name}を選ぶ") { choose(candidate) }
                         .padding(horizontal = 14.dp, vertical = 9.dp)) {
                         Text(candidate.name, style = MaterialTheme.typography.bodyMedium, color = Color.White)
                         if (candidate.detail.isNotBlank()) Text(candidate.detail, style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = .75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                TextButton(onClick = { candidates = emptyList() }, colors = readableTextButtonColors(),
+                TextButton(onClick = { close() }, colors = readableTextButtonColors(),
                     modifier = Modifier.align(Alignment.End)) { Text("閉じる") }
+              }
             }
         }
     }
