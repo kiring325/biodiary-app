@@ -82,8 +82,7 @@
     window.addEventListener('resize',()=>$$('.chip-row').forEach(updateChipFade));
     $('#book-share-filters').onclick=e=>{const accountId=e.target.closest('[data-share-owner]')?.dataset.shareOwner;if(!accountId)return;activeShareOwners.has(accountId)?activeShareOwners.delete(accountId):activeShareOwners.add(accountId);renderSharingFilters();renderMapPins();renderBook();};
     initMapSheet();
-    $('#place-search').onsubmit=searchPlace;
-    $('#place-results').onclick=e=>{if(e.target.closest('[data-place-close]'))return closePlaceResults();const index=e.target.closest('[data-place-index]')?.dataset.placeIndex;if(index!=null&&placeCandidates[index])moveToPlace(placeCandidates[index]);};
+    initPlaceSearch($('#place-search'),{onPlace:place=>{if(mainMap)showPlaceOnMap(mainMap,place);},onSearch:()=>{if(!wideMapLayout())setSheetState('collapsed');}/* 候補が一覧のシートに隠れないように閉じる */,findCreatures:findMapCreatures,onCreature:showCreatureOnMap});
     $('#sync-banner').onclick=e=>{if(e.target.closest('[data-sync-now]'))syncCommunity();};
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForSharedUpdates();});
     setInterval(()=>{if(!document.hidden&&['map-view','book-view'].includes(currentView))checkForSharedUpdates({force:true});},UPDATE_CHECK_INTERVAL);
@@ -274,36 +273,81 @@
     el.innerHTML=`<span class="sync-banner-text">${text}</span><button type="button" class="sync-banner-button" data-sync-now>${syncFailed?'もう一度読み込む':'今すぐ同期'}</button>`;
   }
   // 地名検索（OpenStreetMap の Nominatim）。利用規約に合わせ、検索ボタンを押したときだけ、1秒に1回までにする。
-  // 候補が1つならそのまま移動し、複数なら候補を並べて選んでもらう
-  let placeCandidates=[],lastPlaceSearchAt=0;
-  function placeMessage(text){const el=$('#place-search-message');el.textContent=text||'';el.hidden=!text;}
-  function closePlaceResults(){placeCandidates=[];const el=$('#place-results');el.innerHTML='';el.hidden=true;}
-  function moveToPlace(place){
-    closePlaceResults();placeMessage('');if(!mainMap)return;
-    const box=place.boundingbox?.map(Number);
-    if(box?.length===4&&box.every(Number.isFinite)&&box[1]-box[0]>0.0005)mainMap.fitBounds([[box[0],box[2]],[box[1],box[3]]],{maxZoom:16,padding:[20,20]});
-    else mainMap.setView([Number(place.lat),Number(place.lon)],14);
-  }
+  // 候補が1つならそのまま選び、複数なら候補を並べて選んでもらう
+  // 地図の画面（生きものの名前でも探せる）と、記録の編集画面で同じものを使う
+  let lastPlaceSearchAt=0;
   function placeDetail(place,name){return String(place.display_name||'').split(',').map(x=>x.trim()).filter(x=>x&&x!==name&&x!=='日本'&&!/^[0-9-]+$/.test(x)).reverse().join(' ');}
-  async function searchPlace(event){
-    event?.preventDefault();
-    const query=$('#place-search-input').value.trim(),button=$('#place-search-button');
-    if(!query||button.disabled)return;
-    if(Date.now()-lastPlaceSearchAt<1100)return placeMessage('少し待ってから、もう一度検索してください。');
-    lastPlaceSearchAt=Date.now();closePlaceResults();placeMessage('');$('#place-search-input').blur();
-    setButtonLoading(button,true,'検索中…');
-    try{
-      const response=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(query),{headers:{Accept:'application/json'}});
-      if(!response.ok)throw new Error('地名を検索できませんでした（'+response.status+'）');
-      const found=(await response.json()).filter(place=>Number.isFinite(Number(place.lat))&&Number.isFinite(Number(place.lon)));
-      if(!found.length)return placeMessage('「'+query+'」は見つかりませんでした。別の書き方で試してください。');
-      if(found.length===1)return moveToPlace(found[0]);
-      placeCandidates=found;
-      const el=$('#place-results');
-      el.innerHTML='<p class="place-results-title">候補から選んでください</p>'+found.map((place,index)=>{const name=(place.name||String(place.display_name||'').split(',')[0]||query).trim(),detail=placeDetail(place,name);return `<button type="button" class="place-result" data-place-index="${index}"><strong>${esc(name)}</strong>${detail?`<small>${esc(detail)}</small>`:''}</button>`;}).join('')+'<button type="button" class="place-results-close" data-place-close>閉じる</button>';
-      el.hidden=false;
-    }catch(error){placeMessage(error.message&&!/fetch/i.test(error.message)?error.message:'地名を検索できませんでした。通信状態を確認してください。');}
-    finally{setButtonLoading(button,false);}
+  const placeName=(place,query)=>(place.name||String(place.display_name||'').split(',')[0]||query).trim();
+  function showPlaceOnMap(map,place){
+    const box=place.boundingbox?.map(Number);
+    if(box?.length===4&&box.every(Number.isFinite)&&box[1]-box[0]>0.0005)map.fitBounds([[box[0],box[2]],[box[1],box[3]]],{maxZoom:16,padding:[20,20]});
+    else map.setView([Number(place.lat),Number(place.lon)],14);
+  }
+  // findCreatures(query) は {items:[{label,count,...}],note} を返す。通信しないので、地名の結果を待たずに先に並べる
+  function initPlaceSearch(form,{onPlace,onSearch=null,findCreatures=null,onCreature=null}){
+    const input=$('input',form),button=$('button[type=submit]',form),messageBox=form.nextElementSibling,results=messageBox.nextElementSibling;
+    let places=[],creatures=[],version=0;
+    const message=text=>{messageBox.textContent=text||'';messageBox.hidden=!text;};
+    const close=()=>{version++;places=[];creatures=[];results.innerHTML='';results.hidden=true;};
+    const choosePlace=(place,query)=>{close();message('');onPlace(place,placeName(place,query),message);};
+    const render=query=>{
+      const title=text=>`<p class="place-results-title">${text}</p>`,row=(attr,name,detail)=>`<button type="button" class="place-result" ${attr}><strong>${esc(name)}</strong>${detail?`<small>${esc(detail)}</small>`:''}</button>`;
+      results.innerHTML=(creatures.length?title('生きものの記録')+creatures.map((c,index)=>row(`data-creature-index="${index}"`,c.label,`${c.count}件の記録を地図に表示`)).join(''):'')
+        +(places.length?title(creatures.length?'場所':'候補から選んでください')+places.map((place,index)=>{const name=placeName(place,query);return row(`data-place-index="${index}"`,name,placeDetail(place,name));}).join(''):'')
+        +'<button type="button" class="place-results-close" data-place-close>閉じる</button>';
+      results.hidden=false;
+    };
+    let lastQuery='';
+    results.onclick=e=>{
+      if(e.target.closest('[data-place-close]'))return close();
+      const creature=e.target.closest('[data-creature-index]')?.dataset.creatureIndex,place=e.target.closest('[data-place-index]')?.dataset.placeIndex;
+      if(creature!=null&&creatures[creature]){const chosen=creatures[creature];close();message('');input.value='';onCreature(chosen);}
+      else if(place!=null&&places[place])choosePlace(places[place],lastQuery);
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const query=input.value.trim();
+      if(!query||button.disabled)return;
+      close();message('');input.blur();lastQuery=query;onSearch?.();
+      const current=version,found=findCreatures?.(query),note=found?.note||'';
+      creatures=found?.items||[];
+      if(creatures.length)render(query);
+      if(Date.now()-lastPlaceSearchAt<1100)return message(creatures.length?'':'少し待ってから、もう一度検索してください。');
+      lastPlaceSearchAt=Date.now();
+      setButtonLoading(button,true,'検索中…');
+      try{
+        const response=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(query),{headers:{Accept:'application/json'}});
+        if(!response.ok)throw new Error('地名を検索できませんでした（'+response.status+'）');
+        const list=(await response.json()).filter(place=>Number.isFinite(Number(place.lat))&&Number.isFinite(Number(place.lon)));
+        // 待っているあいだに候補を選んだ・閉じた・編集画面を閉じたときは、何もしない
+        if(current!==version||!form.isConnected)return;
+        if(!list.length){if(!creatures.length)message(note||(findCreatures?'「'+query+'」に合う生きものの記録も地名も見つかりませんでした。別の書き方で試してください。':'「'+query+'」は見つかりませんでした。別の書き方で試してください。'));return;}
+        if(list.length===1&&!creatures.length&&!note)return choosePlace(list[0],query);
+        places=list;message(note);render(query);
+      }catch(error){if(current===version)message(note||(error.message&&!/fetch/i.test(error.message)?error.message:'地名を検索できませんでした。通信状態を確認してください。'));}
+      finally{setButtonLoading(button,false);}
+    };
+  }
+  // 地図の検索で出す生きもの。ほかの絞り込みに合う記録だけを数え、2種類以上あれば先頭に「すべて」を出す
+  function findMapCreatures(query){
+    const q=normalizeCreatureName(query),hits=q?observations.filter(o=>mapCreatureKey(o)&&mapPoint(o)&&creatureMatches(o,q)):[],shown=hits.filter(mapMatchesFilters);
+    if(!shown.length)return {items:[],note:hits.length?'「'+query+'」の記録はありますが、今の絞り込みでは表示されません。':''};
+    const byKey=new Map();
+    for(const o of shown){const key=mapCreatureKey(o);if(!byKey.has(key))byKey.set(key,[]);byKey.get(key).push(bookLabel(o));}
+    const items=[...byKey].map(([key,labels])=>{const counts=new Map();labels.forEach(label=>counts.set(label,(counts.get(label)||0)+1));return {label:mostUsedLabel(counts),count:labels.length,key};}).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'ja'));
+    return {items:items.length>1?[{label:'「'+query+'」を含むすべて',count:shown.length,query:q,chip:'「'+query+'」'},...items.slice(0,8)]:items};
+  }
+  // 選んだ生きものだけを地図に出し、その記録がすべて見えるように動かす
+  function showCreatureOnMap(item){
+    mapCreature={label:item.chip||item.label,key:item.key||'',query:item.query||''};
+    selectedMapId='';mapListLimit=50;showSheetPane('records');setSheetState('half');renderMapPins();$('#map-sheet-body').scrollTop=0;
+    requestAnimationFrame(()=>{
+      const points=observations.filter(mapMatches).map(mapPoint).filter(Boolean);if(!points.length||!mainMap)return;
+      const {left,top,bottom}=mapInsets(),size=mainMap.getSize(),bounds=L.latLngBounds(points.map(p=>[p.lat,p.lng]));
+      // 写真は場所の点から右上に出るので、上と右を広めに空ける。画面が低くて余白が取れないときは、余白なしで合わせる
+      const roomy=size.y-top-bottom>160&&size.x-left>160;
+      mainMap.fitBounds(bounds,{maxZoom:14,...(roomy?{paddingTopLeft:[left+20,top+60],paddingBottomRight:[70,bottom+20]}:{})});
+    });
   }
   async function syncCommunity(){
     if(!communitySession?.communityMember)return setServerMessage('コミュニティに参加すると共有記録を同期できます。');
@@ -429,7 +473,7 @@
     ];
   }
   function activeFilterValues(key){if(key==='season')return activeSeasons;if(key==='share')return activeShareOwners;if(key.startsWith('tag:'))return new Set(activeTags[key.slice(4)]||[]);return new Set(activeBuiltinTags[key]||[]);}
-  function toggleFilterValue(key,value){const values=activeFilterValues(key);values.has(value)?values.delete(value):values.add(value);if(key==='season'||key==='share')return;const tag=key.startsWith('tag:'),bucket=tag?activeTags:activeBuiltinTags,id=tag?key.slice(4):key;if(values.size)bucket[id]=[...values];else delete bucket[id];}
+  function toggleFilterValue(key,value){if(key==='creature'){mapCreature=null;return;}const values=activeFilterValues(key);values.has(value)?values.delete(value):values.add(value);if(key==='season'||key==='share')return;const tag=key.startsWith('tag:'),bucket=tag?activeTags:activeBuiltinTags,id=tag?key.slice(4):key;if(values.size)bucket[id]=[...values];else delete bucket[id];}
   const filterGroupOn=key=>selectedFilterGroups.has(key);
   // 横にスクロールできるボタンの列は、続きがある側の端をぼかす
   // 絞り込みの各行：はみ出す行には「すべて表示」を出し、押すと折り返して全部を表示する
@@ -451,10 +495,16 @@
   function renderBuiltInFilters(){renderMapFilters();}
   function renderCustomFilters(){renderMapFilters();}
   function matchesBuiltInTag(o,group,tag){return group==='year'?String(new Date(o.date).getFullYear())===tag:group==='category'?o.category===tag:group==='month'?String(new Date(o.date).getMonth()+1)===tag:group==='time'?timeBandFor(o.date)===tag:group==='likes'?tag==='mine'&&!!o.isShared&&!!o.likedByMe:true;}
-  function mapMatches(o){if(filterGroupOn('season')&&activeSeasons.size&&!activeSeasons.has(seasonFor(o.date).name))return false;if(!Object.entries(activeBuiltinTags).every(([group,tags])=>!filterGroupOn(group)||!tags.length||tags.some(tag=>matchesBuiltInTag(o,group,tag))))return false;if(filterGroupOn('share')&&activeShareOwners.size&&(!o.isShared||!activeShareOwners.has(o.owner?.accountId)))return false;return Object.entries(activeTags).every(([group,tags])=>!filterGroupOn('tag:'+group)||!tags.length||tags.some(name=>(o.tags||[]).some(t=>t.groupId===group&&t.name===name)));}
+  // 地図の検索で選んだ生きもの。key は1種類（図鑑と同じまとめ方）、query は名前・学名・属・科に含むもの
+  let mapCreature=null;
+  const mapCreatureKey=o=>o.instant?'':normalizeCreatureName(bookLabel(o));
+  const mapCreatureMatches=o=>!mapCreature||!!mapCreatureKey(o)&&(mapCreature.key?mapCreatureKey(o)===mapCreature.key:creatureMatches(o,mapCreature.query));
+  function mapMatches(o){return mapCreatureMatches(o)&&mapMatchesFilters(o);}
+  function mapMatchesFilters(o){if(filterGroupOn('season')&&activeSeasons.size&&!activeSeasons.has(seasonFor(o.date).name))return false;if(!Object.entries(activeBuiltinTags).every(([group,tags])=>!filterGroupOn(group)||!tags.length||tags.some(tag=>matchesBuiltInTag(o,group,tag))))return false;if(filterGroupOn('share')&&activeShareOwners.size&&(!o.isShared||!activeShareOwners.has(o.owner?.accountId)))return false;return Object.entries(activeTags).every(([group,tags])=>!filterGroupOn('tag:'+group)||!tags.length||tags.some(name=>(o.tags||[]).some(t=>t.groupId===group&&t.name===name)));}
   function showObservationOnMap(o){
     const point=mapPoint(o);
     if(!point){notify('位置情報がありません。記録を編集して場所を指定してください。');return;}
+    if(!mapCreatureMatches(o))mapCreature=null;
     if(activeSeasons.size&&!activeSeasons.has(seasonFor(o.date).name))activeSeasons.clear();
     activeBuiltinTags=Object.fromEntries(Object.entries(activeBuiltinTags).filter(([group,tags])=>!tags.length||tags.some(tag=>matchesBuiltInTag(o,group,tag))));
     activeTags=Object.fromEntries(Object.entries(activeTags).filter(([group,tags])=>!tags.length||tags.some(name=>(o.tags||[]).some(t=>t.groupId===group&&t.name===name))));
@@ -825,11 +875,12 @@
     const shown=owners.slice(0,3).map(id=>{const member=communityMembers.find(m=>m.accountId===id),label=member?.displayName||member?.loginName||(id===communitySession?.accountId?(profile?.name||'自分'):'共有者');return `<span class="owner-avatar stacked" title="${esc(label)}">${member?.avatarDataUrl?`<img src="${esc(member.avatarDataUrl)}" alt="">`:esc(label.slice(0,1).toUpperCase())}</span>`;}).join('');
     return `<span class="owner-avatars">${shown}${owners.length>3?`<span class="owner-avatar stacked more">+${owners.length-3}</span>`:''}</span>`;
   }
+  // 地図の上に重なっている部品（上の検索欄と一覧のシート）の大きさ
+  function mapInsets(){const sheet=$('#map-sheet'),wide=wideMapLayout();return {top:($('.map-overlay')?.offsetHeight||0)+10,left:wide&&sheet?sheet.offsetLeft+sheet.offsetWidth:0,bottom:!wide&&sheet?(sheet.dataset.state==='half'?sheet.parentElement.clientHeight*0.52:64):0};}
   // 選んだ記録の写真ピンを、地図の見えている範囲（上の検索欄と一覧のシートを除いた部分）の真ん中に出す。
   // how='center' は拡大率をそのまま、'focus' は少なくとも12まで拡大する（一覧や図鑑から選んだとき）
   function revealOnMap(o,how){const point=mapPoint(o);if(!point||!mainMap)return;
-    const sheet=$('#map-sheet'),wide=wideMapLayout(),size=mainMap.getSize(),top=($('.map-overlay')?.offsetHeight||0)+10;
-    const left=wide&&sheet?sheet.offsetLeft+sheet.offsetWidth:0,bottom=!wide&&sheet?(sheet.dataset.state==='half'?sheet.parentElement.clientHeight*0.52:64):0;
+    const {left,top,bottom}=mapInsets(),size=mainMap.getSize();
     const zoom=how==='focus'?Math.max(mainMap.getZoom(),12):mainMap.getZoom();
     // ピンは場所の点から右上に写真が出るので、写真の真ん中（右に26px・上に26px）を基準にする
     const photo=mainMap.project([point.lat,point.lng],zoom).add([26,-26]);
@@ -850,7 +901,7 @@
     $('#map-record-list').innerHTML=(list.length?'':'<p class="map-list-empty">'+(observations.length?'条件に合う記録はありません。絞り込みを変えてみてください。':'まだ記録がありません。右下の「＋」から観察を記録できます。')+'</p>')+shown.map(({o,km})=>{const owner=mapRecordOwner(o),place=mapRecordPlace(o);return `<button type="button" class="map-record" data-map-record="${esc(o.id)}" style="--genre-color:${categoryColor(o.category)}"><span class="map-record-photo">${o.photo?`<img src="${photoUrl(o)}" alt="" loading="lazy">`:'<span class="map-record-empty">🌿</span>'}</span><span class="map-record-text"><strong>${esc(mapRecordName(o))}</strong><small>${esc(o.instant?'インスタント投稿':o.category||'')} · ${esc(localDateTime(o.date))}</small>${owner||place?`<small>${esc(owner?owner+(place?' · '+place:''):place)}</small>`:''}</span>${km!=null?`<span class="map-record-distance">${esc(distanceLabel(km))}</span>`:''}</button>`;}).join('')+(rows.length>shown.length?`<button type="button" class="quiet-button map-list-more" data-map-more>さらに表示（残り${rows.length-shown.length}件）</button>`:'');
   }
   // 地図の上：使っている絞り込みを「夏 ×」のように並べ、× で外せるようにする
-  function activeFilterItems(){return filterGroupDefinitions().filter(d=>filterGroupOn(d.key)).flatMap(d=>{const active=activeFilterValues(d.key);return d.values.filter(([value])=>active.has(value)).map(([value,label,color])=>({key:d.key,value,label:d.key==='season'?value:label,color}));});}
+  function activeFilterItems(){return (mapCreature?[{key:'creature',value:'',label:mapCreature.label,color:'#D9D917'}]:[]).concat(filterGroupDefinitions().filter(d=>filterGroupOn(d.key)).flatMap(d=>{const active=activeFilterValues(d.key);return d.values.filter(([value])=>active.has(value)).map(([value,label,color])=>({key:d.key,value,label:d.key==='season'?value:label,color}));}));}
   function renderActiveFilters(){const box=$('#active-filters');if(!box)return;const items=activeFilterItems();box.innerHTML=items.map(item=>`<button type="button" class="active-filter-chip" style="--tag-color:${esc(item.color)}" data-active-key="${esc(item.key)}" data-active-value="${esc(item.value)}" aria-label="${esc(item.label)}の絞り込みを外す">${esc(item.label)}<span aria-hidden="true">×</span></button>`).join('');box.hidden=!items.length;const count=$('#map-filter-count');count.textContent=String(items.length);count.hidden=!items.length;$('#map-filter-clear').hidden=!items.length;}
   function afterFilterChange(key){renderMapFilters();renderMapPins();if(key==='share')renderSharingFilters(),renderBook();}
   function clearAllMapFilters(){const keys=activeFilterItems();keys.forEach(item=>toggleFilterValue(item.key,item.value));renderMapFilters();renderMapPins();if(keys.some(item=>item.key==='share'))renderSharingFilters(),renderBook();}
@@ -985,7 +1036,7 @@
     if(one)$('#instant-open-editor').onclick=()=>{const file=missing[0].file;if(saved.length){renderBuiltInFilters();renderMapPins();renderBook();}openEditor();previewPhoto({target:{files:[file],value:''}});};
     $('#instant-skip').onclick=()=>saved.length?finishInstant(saved):closeModal();
   }
-  function openEditor(existing){currentObservation=existing||null;selectedPhoto=null;sourceImage=null;cropChanged=false;editorPhotoItems=existing?observationPhotos(existing).map(blob=>({blob,isNew:false})):[];activePhotoIndex=0;editDraft=existing?{...existing}:{};const body=`<div class="form-field"><span>写真</span><div class="button-row"><button id="choose-photo" class="secondary-button">写真を追加</button><button id="take-photo" class="secondary-button">カメラで撮る</button></div><input id="photo-input" type="file" accept="image/*" multiple hidden><input id="camera-input" type="file" accept="image/*" capture="environment" hidden></div><div id="editor-photo-list" class="editor-photo-list"></div><p class="account-note">最大4枚。1枚目を地図と図鑑に表示します。</p><button id="remove-editor-photo" class="secondary-button" type="button">選択した写真を外す</button><img id="photo-preview" class="photo-preview" alt="写真プレビュー" hidden><div id="crop-controls" class="crop-controls" hidden><label>拡大<input id="crop-zoom" type="range" min="1" max="2.8" step=".05" value="1"></label><label>横位置<input id="crop-x" type="range" min="0" max="100" value="50"></label><label>縦位置<input id="crop-y" type="range" min="0" max="100" value="50"></label></div><p class="account-note">位置の調整範囲がない場合は、拡大すると横・縦に動かせます。</p><label class="form-field">生きものの名前<input id="obs-name" value="${esc(existing?.name||'')}" placeholder="例：アオサギ"></label><div class="taxonomy-row"><button id="taxonomy-search" class="secondary-button">GBIFで分類を検索</button><span id="taxonomy-status" class="account-note"></span></div><div id="taxonomy-results" class="taxonomy-results"></div><label class="form-field">種（和名）<input id="obs-species" value="${esc(existing?.species||'')}" placeholder="アオサギ"></label><label class="form-field">種の学名<input id="obs-scientific" value="${esc(existing?.scientificName||'')}"></label><label class="form-field">種との関係<select id="obs-relation"><option value="">なし</option>${SPECIES_RELATIONS.map(x=>`<option value="${esc(x.code)}" ${existing?.speciesRelation===x.code?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label><div class="form-grid"><label class="form-field">属<input id="obs-genus" value="${esc(existing?.genus||'')}"></label><label class="form-field">科<input id="obs-family" value="${esc(existing?.family||'')}"></label><label class="form-field">目<input id="obs-order" value="${esc(existing?.order||'')}"></label><label class="form-field">ジャンル（必須）<select id="obs-category" required><option value="" disabled ${existing?.category?'':'selected'}>ジャンルを選んでください（必須）</option>${(existing?.category&&!CATEGORIES.includes(categoryLabel(existing.category))?[categoryLabel(existing.category),...CATEGORIES]:CATEGORIES).map(c=>`<option ${existing?.category&&categoryLabel(existing.category)===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div><label class="form-field">撮影日時<input id="obs-date" type="datetime-local" value="${toLocalInput(existing?.date||Date.now())}"></label><label class="form-field">場所のメモ<input id="obs-place" value="${esc(existing?.place||'')}" placeholder="例：近所の公園"></label><button id="gps-button" class="secondary-button">現在地を使う</button><button id="pick-location" class="secondary-button">地図で場所を選ぶ</button><p id="location-status" class="account-note">${existing?coordinateLabel(existing):'写真の位置情報がない場合は、地図で指定できます。'}</p><label class="form-field privacy-choice"><input id="location-private" type="checkbox" ${existing?.locationPrivate?'checked':''}> 場所の詳細を非公開にする</label><label id="prefecture-field" class="form-field" ${existing?.locationPrivate?'':'hidden'}>表示する都道府県（必須）<select id="obs-prefecture"><option value="">選んでください</option>${PREFECTURE_CAPITALS.map(([name])=>`<option value="${name}" ${existing?.prefecture===name?'selected':''}>${name}</option>`).join('')}</select><small>地図と共有先には県庁所在地を表示し、正確な座標と場所メモは共有しません。</small></label><div id="editor-map" class="location-map" aria-label="観察場所を選ぶ地図"></div><p id="editor-map-status" class="account-note">地図をタップして観察場所を選べます。</p><label class="form-field">ひとことコメント<textarea id="obs-comment" rows="2">${esc(existing?.comment||'')}</textarea></label><div id="custom-tag-fields"></div><div class="modal-actions"><button id="editor-cancel" class="secondary-full">キャンセル</button><button id="editor-save" class="primary-button">${existing?'変更を保存':'記録を保存'}</button></div>`;const modal=showModal(existing?'観察記録を編集':'観察を記録',body);if(existing?.photo){const img=$('#photo-preview');img.src=photoUrl(existing);img.hidden=false;$('#crop-controls').hidden=false;}else if(sourceImage){const img=$('#photo-preview');img.src=sourceImage.src;img.hidden=false;$('#crop-controls').hidden=false;}renderEditorTags(existing);$('#editor-cancel').onclick=closeModal;$('#choose-photo').onclick=()=>$('#photo-input').click();$('#take-photo').onclick=()=>$('#camera-input').click();$('#photo-input').onchange=previewPhoto;$('#camera-input').onchange=previewPhoto;$('#crop-controls').oninput=updateCropPreview;$('#crop-controls').onchange=updateCropPreview;$('#gps-button').onclick=useCurrentLocation;$('#pick-location').onclick=pickLocation;$('#editor-save').onclick=saveObservation;$('#taxonomy-search').onclick=searchTaxonomy;$('#location-private').onchange=()=>{$('#prefecture-field').hidden=!$('#location-private').checked;};initEditorLocationMap(existing);$('#remove-editor-photo').onclick=removeEditorPhoto;renderEditorPhotoList();if(editorPhotoItems[0]?.blob)selectEditorPhoto(0);return modal;}
+  function openEditor(existing){currentObservation=existing||null;selectedPhoto=null;sourceImage=null;cropChanged=false;editorPhotoItems=existing?observationPhotos(existing).map(blob=>({blob,isNew:false})):[];activePhotoIndex=0;editDraft=existing?{...existing}:{};const body=`<div class="form-field"><span>写真</span><div class="button-row"><button id="choose-photo" class="secondary-button">写真を追加</button><button id="take-photo" class="secondary-button">カメラで撮る</button></div><input id="photo-input" type="file" accept="image/*" multiple hidden><input id="camera-input" type="file" accept="image/*" capture="environment" hidden></div><div id="editor-photo-list" class="editor-photo-list"></div><p class="account-note">最大4枚。1枚目を地図と図鑑に表示します。</p><button id="remove-editor-photo" class="secondary-button" type="button">選択した写真を外す</button><img id="photo-preview" class="photo-preview" alt="写真プレビュー" hidden><div id="crop-controls" class="crop-controls" hidden><label>拡大<input id="crop-zoom" type="range" min="1" max="2.8" step=".05" value="1"></label><label>横位置<input id="crop-x" type="range" min="0" max="100" value="50"></label><label>縦位置<input id="crop-y" type="range" min="0" max="100" value="50"></label></div><p class="account-note">位置の調整範囲がない場合は、拡大すると横・縦に動かせます。</p><label class="form-field">生きものの名前<input id="obs-name" value="${esc(existing?.name||'')}" placeholder="例：アオサギ"></label><div class="taxonomy-row"><button id="taxonomy-search" class="secondary-button">GBIFで分類を検索</button><span id="taxonomy-status" class="account-note"></span></div><div id="taxonomy-results" class="taxonomy-results"></div><label class="form-field">種（和名）<input id="obs-species" value="${esc(existing?.species||'')}" placeholder="アオサギ"></label><label class="form-field">種の学名<input id="obs-scientific" value="${esc(existing?.scientificName||'')}"></label><label class="form-field">種との関係<select id="obs-relation"><option value="">なし</option>${SPECIES_RELATIONS.map(x=>`<option value="${esc(x.code)}" ${existing?.speciesRelation===x.code?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label><div class="form-grid"><label class="form-field">属<input id="obs-genus" value="${esc(existing?.genus||'')}"></label><label class="form-field">科<input id="obs-family" value="${esc(existing?.family||'')}"></label><label class="form-field">目<input id="obs-order" value="${esc(existing?.order||'')}"></label><label class="form-field">ジャンル（必須）<select id="obs-category" required><option value="" disabled ${existing?.category?'':'selected'}>ジャンルを選んでください（必須）</option>${(existing?.category&&!CATEGORIES.includes(categoryLabel(existing.category))?[categoryLabel(existing.category),...CATEGORIES]:CATEGORIES).map(c=>`<option ${existing?.category&&categoryLabel(existing.category)===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div><label class="form-field">撮影日時<input id="obs-date" type="datetime-local" value="${toLocalInput(existing?.date||Date.now())}"></label><label class="form-field">場所のメモ<input id="obs-place" value="${esc(existing?.place||'')}" placeholder="例：近所の公園"></label><button id="gps-button" class="secondary-button">現在地を使う</button><button id="pick-location" class="secondary-button">地図で場所を選ぶ</button><p id="location-status" class="account-note">${existing?coordinateLabel(existing):'写真の位置情報がない場合は、地図で指定できます。'}</p><label class="form-field privacy-choice"><input id="location-private" type="checkbox" ${existing?.locationPrivate?'checked':''}> 場所の詳細を非公開にする</label><label id="prefecture-field" class="form-field" ${existing?.locationPrivate?'':'hidden'}>表示する都道府県（必須）<select id="obs-prefecture"><option value="">選んでください</option>${PREFECTURE_CAPITALS.map(([name])=>`<option value="${name}" ${existing?.prefecture===name?'selected':''}>${name}</option>`).join('')}</select><small>地図と共有先には県庁所在地を表示し、正確な座標と場所メモは共有しません。</small></label><form id="editor-place-search" class="place-search editor-place-search" role="search" autocomplete="off"><input type="search" placeholder="地名で場所を探す" enterkeyhint="search" aria-label="地名で場所を探す"><button type="submit" class="secondary-button">検索</button></form><p class="place-search-message" role="status" aria-live="polite" hidden></p><div class="place-results" hidden></div><div id="editor-map" class="location-map" aria-label="観察場所を選ぶ地図"></div><p id="editor-map-status" class="account-note">地図をタップして観察場所を選べます。</p><label class="form-field">ひとことコメント<textarea id="obs-comment" rows="2">${esc(existing?.comment||'')}</textarea></label><div id="custom-tag-fields"></div><div class="modal-actions"><button id="editor-cancel" class="secondary-full">キャンセル</button><button id="editor-save" class="primary-button">${existing?'変更を保存':'記録を保存'}</button></div>`;const modal=showModal(existing?'観察記録を編集':'観察を記録',body);if(existing?.photo){const img=$('#photo-preview');img.src=photoUrl(existing);img.hidden=false;$('#crop-controls').hidden=false;}else if(sourceImage){const img=$('#photo-preview');img.src=sourceImage.src;img.hidden=false;$('#crop-controls').hidden=false;}renderEditorTags(existing);$('#editor-cancel').onclick=closeModal;$('#choose-photo').onclick=()=>$('#photo-input').click();$('#take-photo').onclick=()=>$('#camera-input').click();$('#photo-input').onchange=previewPhoto;$('#camera-input').onchange=previewPhoto;$('#crop-controls').oninput=updateCropPreview;$('#crop-controls').onchange=updateCropPreview;$('#gps-button').onclick=useCurrentLocation;$('#pick-location').onclick=pickLocation;$('#editor-save').onclick=saveObservation;$('#taxonomy-search').onclick=searchTaxonomy;$('#location-private').onchange=()=>{$('#prefecture-field').hidden=!$('#location-private').checked;};initEditorLocationMap(existing);initPlaceSearch($('#editor-place-search'),{onPlace:(place,name,message)=>{setEditorLocation(Number(place.lat),Number(place.lon),`「${name}」に設定しました`);if(editorLocationMap)showPlaceOnMap(editorLocationMap,place);message(`「${name}」に設定しました。細かい位置は、地図をタップして調整できます。`);}});$('#remove-editor-photo').onclick=removeEditorPhoto;renderEditorPhotoList();if(editorPhotoItems[0]?.blob)selectEditorPhoto(0);return modal;}
   function toLocalInput(value){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;}
   function renderEditorTags(existing){const root=$('#custom-tag-fields');root.innerHTML=groups.map(g=>{const selected=new Set((existing?.tags||[]).filter(t=>t.groupId===g.id).map(t=>t.name));return `<fieldset class="tag-fieldset"><legend>${esc(g.name)}</legend><div class="tag-list">${g.tags.map(t=>`<label class="tag-choice"><input type="checkbox" data-group="${esc(g.id)}" value="${esc(t.name)}" ${selected.has(t.name)?'checked':''}><span class="tag-badge" style="background:${safeColor(t.colorHex)}">${esc(t.name)}</span></label>`).join('')}</div></fieldset>`;}).join('');}
   let selectedPhoto=null,sourceImage=null,cropSourceUrl=null,cropLoadVersion=0,cropChanged=false;
@@ -1091,8 +1142,8 @@
     canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('写真を処理できませんでした')),'image/jpeg',.88);
   });}
   async function useCurrentLocation(){const status=$('#location-status');if(!navigator.geolocation){status.textContent='このブラウザでは位置情報を利用できません。';return;}status.textContent='現在地を取得しています…';navigator.geolocation.getCurrentPosition(p=>{setEditorLocation(p.coords.latitude,p.coords.longitude,'現在地を設定しました');},err=>{status.textContent=err.code===1?'位置情報の利用が許可されていません。ブラウザ設定で許可してください。':'現在地を取得できませんでした。';},{enableHighAccuracy:true,timeout:12000});}
-  function setEditorLocation(lat,lng,label){const valid=coordinatePoint(lat,lng);if(!valid){notify('位置情報が正しくありません。地図から場所を選んでください。');return;}({lat,lng}=valid);pendingPlace=valid;const status=$('#location-status');if(status)status.textContent=`${label}：${lat.toFixed(5)}, ${lng.toFixed(5)}`;if(editorLocationMap){const point=[lat,lng];editorLocationMap.setView(point,12);if(editorLocationMarker)editorLocationMarker.setLatLng(point);else editorLocationMarker=L.marker(point,{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}}
-  function initEditorLocationMap(existing){const el=$('#editor-map');if(!el||typeof L==='undefined')return;requestAnimationFrame(()=>{if(!el.isConnected)return;const selected=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(existing?recordPoint(existing):null);editorLocationMap=L.map(el,{zoomControl:true,scrollWheelZoom:false,tap:true}).setView(selected?[selected.lat,selected.lng]:[36.2,138.25],selected?12:5);const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(editorLocationMap);tiles.on('tileerror',()=>{const status=$('#editor-map-status');if(status)status.textContent='地図を読み込めませんでした。通信環境を確認して再度お試しください。';});if(selected){editorLocationMarker=L.marker([selected.lat,selected.lng],{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}editorLocationMap.on('click',event=>setEditorLocation(event.latlng.lat,event.latlng.lng,'地図で場所を設定しました'));requestAnimationFrame(()=>editorLocationMap?.invalidateSize());});}
+  function setEditorLocation(lat,lng,label){const valid=coordinatePoint(lat,lng);if(!valid){notify('位置情報が正しくありません。地図から場所を選んでください。');return;}({lat,lng}=valid);pendingPlace=valid;const status=$('#location-status');if(status)status.textContent=`${label}：${lat.toFixed(5)}, ${lng.toFixed(5)}`;if(editorLocationMap){const point=[lat,lng];editorLocationMap.setView(point,Math.max(editorLocationMap.getZoom(),12));if(editorLocationMarker)editorLocationMarker.setLatLng(point);else editorLocationMarker=L.marker(point,{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}}
+  function initEditorLocationMap(existing){const el=$('#editor-map');if(!el||typeof L==='undefined')return;requestAnimationFrame(()=>{if(!el.isConnected)return;const selected=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(existing?recordPoint(existing):null);editorLocationMap=L.map(el,{zoomControl:true,scrollWheelZoom:false,tap:true}).setView(selected?[selected.lat,selected.lng]:[36.2,138.25],selected?12:5);const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(editorLocationMap);tiles.on('tileerror',()=>{const status=$('#editor-map-status');if(status)status.textContent='地図を読み込めませんでした。通信環境を確認して再度お試しください。';});if(selected){editorLocationMarker=L.marker([selected.lat,selected.lng],{icon:L.divIcon({className:'location-pin',html:'●',iconSize:[26,32],iconAnchor:[13,28]})}).addTo(editorLocationMap);}editorLocationMap.on('click',event=>{setEditorLocation(event.latlng.lat,event.latlng.lng,'地図で場所を設定しました');const found=$('#editor-place-search')?.nextElementSibling;if(found)found.hidden=true;});requestAnimationFrame(()=>editorLocationMap?.invalidateSize());});}
   function pickLocation(){const el=$('#editor-map');if(!el)return;el.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>editorLocationMap?.invalidateSize(),250);}
   async function saveObservation(){const name=$('#obs-name').value.trim();if(!name)return notify('生きものの名前を入力してください');if(!CATEGORIES.includes($('#obs-category').value))return notify('ジャンルを選択してください');const coords=(pendingPlace&&coordinatePoint(pendingPlace.lat,pendingPlace.lng))||(currentObservation?recordPoint(currentObservation):null);if(!coords){notify('現在地を使うか、地図で観察場所を選んでください');return;}try{const photos=await prepareEditorPhotos(),photo=photos[0];const tags=$$('#custom-tag-fields input:checked').map(x=>({groupId:x.dataset.group,name:x.value}));const locationPrivate=$('#location-private').checked,prefecture=$('#obs-prefecture').value;if(locationPrivate&&!prefecture)return requirePrefecture();const record={...(currentObservation||{}),id:currentObservation?.id||newId(),name,photo,photos,date:new Date($('#obs-date').value).getTime(),lat:coords.lat,lng:coords.lng,locationPrivate,prefecture:locationPrivate?prefecture:'',place:$('#obs-place').value.trim(),comment:$('#obs-comment').value.trim(),category:$('#obs-category').value,species:$('#obs-species').value.trim(),scientificName:$('#obs-scientific').value.trim(),speciesRelation:relationCode($('#obs-relation').value),genus:$('#obs-genus').value.trim(),family:$('#obs-family').value.trim(),order:$('#obs-order').value.trim(),mapId:'japan',tags,localAccountId:communitySession.accountId,postedAt:currentObservation?.postedAt||currentObservation?.date||Date.now(),instant:false};if(record.isShared||record.owner?.accountId===communitySession?.accountId){if(!communitySession)throw new Error('共有中の記録を編集するにはログインしてください。');await uploadObservation(record,true);}await dbPutObservation(record);const ix=observations.findIndex(o=>o.id===record.id);if(ix>=0)observations[ix]=record;else observations.push(record);selectedPhoto=null;sourceImage=null;closeModal();renderBuiltInFilters();renderMapPins();renderBook();notify('観察記録を保存しました');requestPersistentStorage();}catch(err){console.error(err);notify(err.message||'保存できませんでした。写真サイズを小さくしてお試しください。');}}
   function requirePrefecture(){const field=$('#obs-prefecture');field.focus();field.scrollIntoView({behavior:'smooth',block:'center'});notify('保存するには都道府県を選んでください');}

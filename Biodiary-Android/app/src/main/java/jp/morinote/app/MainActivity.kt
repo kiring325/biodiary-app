@@ -295,6 +295,8 @@ private fun NatureAlbumApp() {
     var mapSheetPane by remember { mutableStateOf(MapSheetPane.RECORDS) }
     var mapSheetDragHeight by remember { mutableStateOf<Dp?>(null) }
     var mapRevealRequest by remember { mutableStateOf<MapReveal?>(null) }
+    // 地図の検索で選んだ生きもの。その記録だけを地図と一覧に出す
+    var mapCreature by remember { mutableStateOf<CreatureCandidate?>(null) }
     var mapListLimit by remember { mutableStateOf(50) }
     val mapListState = rememberLazyListState()
     var observationMapCenter by remember { mutableStateOf(GeoPoint(36.2, 138.25)) }
@@ -515,12 +517,11 @@ private fun NatureAlbumApp() {
             (session.communityMember && it.isShared && it.ownerAccountId.isNotBlank()) }
     }.orEmpty()
     val allFilterGroups = filterGroups(userTagGroups.toList())
-    val visibleObservations = accountObservations.filter { observation ->
-        allFilterGroups.filter { it.id in selectedGroupIds }.all { group ->
-            val values = selectedGroupValues[group.id].orEmpty()
-            values.isEmpty() || values.any { matchesGroup(observation, group, it) }
-        }
+    fun matchesMapFilters(observation: Observation) = allFilterGroups.filter { it.id in selectedGroupIds }.all { group ->
+        val values = selectedGroupValues[group.id].orEmpty()
+        values.isEmpty() || values.any { matchesGroup(observation, group, it) }
     }
+    val visibleObservations = accountObservations.filter { mapCreature?.matches(it) != false && matchesMapFilters(it) }
     val surveyState = rememberSurveyState(serverSession)
     // 調査の画面から、メンバーのいる地点に入れる記録を共有できるようにする。招待に使うメンバーの一覧も渡す
     SideEffect {
@@ -767,7 +768,7 @@ private fun NatureAlbumApp() {
                 val listRows = visibleObservations.filter { it.id != selectedRecord?.id }
                     .map { item -> item to origin?.let { o -> item.mapPoint().let { p -> distanceKm(o.latitude, o.longitude, p.latitude, p.longitude) } } }
                     .let { rows -> if (origin != null) rows.sortedBy { it.second ?: Double.MAX_VALUE } else rows.sortedByDescending { it.first.dateMillis } }
-                val overlayTop = 10f + 56f + (if (activeFilters.isNotEmpty()) 42f else 0f)
+                val overlayTop = 10f + 56f + (if (activeFilters.isNotEmpty() || mapCreature != null) 42f else 0f)
                 val mapInsets = if (wide) MapInsets(top = overlayTop, left = panelWidth.value + 24f)
                     else MapInsets(top = overlayTop, bottom = targetHeight.value)
                 val sheetDragState = rememberDraggableState { delta ->
@@ -820,8 +821,21 @@ private fun NatureAlbumApp() {
                             observationMapCenter = GeoPoint(place.latitude, place.longitude)
                             observationMapZoom = place.zoom
                             observationMapFocusRequest += 1
+                            mapRevealRequest = null
                         },
                         floating = true,
+                        placeholder = "生きもの・地名で検索",
+                        // 候補が一覧のシートに隠れないように閉じる
+                        onSearch = { mapSheetExpanded = false },
+                        findCreatures = { text -> findCreatures(text, accountObservations, ::matchesMapFilters) },
+                        onCreature = { creature ->
+                            mapCreature = creature
+                            selectedId = null; mapSheetPane = MapSheetPane.RECORDS; mapSheetExpanded = true
+                            // 選んだ生きものの記録がすべて見えるように動かす
+                            val points = accountObservations.filter { creature.matches(it) && matchesMapFilters(it) }
+                                .map { record -> record.mapPoint().let { it.latitude to it.longitude } }
+                            points.firstOrNull()?.let { (lat, lng) -> mapRevealRequest = MapReveal(lat, lng, zoomIn = false, fit = points) }
+                        },
                     ) {
                         val filterOpen = mapSheetPane == MapSheetPane.FILTERS && (wide || mapSheetExpanded)
                         Spacer(Modifier.width(6.dp))
@@ -835,16 +849,20 @@ private fun NatureAlbumApp() {
                                     else ButtonDefaults.buttonColors(containerColor = Color(0xF229301A), contentColor = Color.White),
                                 modifier = Modifier.heightIn(min = 52.dp),
                             ) { Text("絞り込み") }
-                            if (activeFilters.isNotEmpty()) Text(
-                                "${activeFilters.size}",
+                            val filterCount = activeFilters.size + if (mapCreature != null) 1 else 0
+                            if (filterCount > 0) Text(
+                                "$filterCount",
                                 style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF20250E),
                                 modifier = Modifier.align(Alignment.TopEnd).clip(CircleShape)
                                     .background(if (filterOpen) Color.White else Color(0xFFD9D917)).padding(horizontal = 6.dp, vertical = 1.dp),
                             )
                         }
                     }
-                    if (activeFilters.isNotEmpty()) {
+                    if (activeFilters.isNotEmpty() || mapCreature != null) {
                         LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            mapCreature?.let { creature ->
+                                item(key = "map-creature") { ActiveFilterChip(creature.chip, Color(0xFFD9D917)) { mapCreature = null } }
+                            }
                             items(activeFilters, key = { (groupId, option) -> groupId + "/" + option.key }) { (groupId, option) ->
                                 ActiveFilterChip(option.label, tagColor(option.colorHex)) { toggleGroupValue(groupId, option.key) }
                             }
@@ -1238,6 +1256,7 @@ private fun NatureAlbumApp() {
                 onDismiss = { detailId = null },
                 onSurvey = if (surveyState != null) ({ surveyRecordId = observation.id }) else null,
                 onShowMap = {
+                    if (mapCreature?.matches(observation) == false) mapCreature = null
                     selectedGroupValues = selectedGroupValues.filter { (groupId, values) ->
                         val group = allFilterGroups.firstOrNull { it.id == groupId }
                         group == null || groupId !in selectedGroupIds || values.isEmpty() ||
@@ -2783,13 +2802,45 @@ private fun TagManagementDialog(
 
 @Composable
 private fun LocationPickerMap(location: GeoPoint?, onLocationChange: (GeoPoint) -> Unit) {
-    val initial = location ?: GeoPoint(36.2, 138.25)
+    // 地図の中心と拡大率。現在地や写真の位置情報で場所が変わったときは、そこへ動かす。
+    // 地図をタップして調整したときは、検索で拡大した地図が縮小しないように動かさない
+    var center by remember { mutableStateOf(location ?: GeoPoint(36.2, 138.25)) }
+    var zoom by remember { mutableStateOf(if (location == null) 5.2f else 12f) }
+    var focusRequest by remember { mutableLongStateOf(0L) }
+    var handled by remember { mutableStateOf(location) }
+    var placeMessage by remember { mutableStateOf("") }
+    fun moveTo(point: GeoPoint, newZoom: Float) { center = point; zoom = newZoom; focusRequest += 1 }
+    LaunchedEffect(location) {
+        if (location != handled) {
+            handled = location
+            placeMessage = ""
+            if (location != null) moveTo(location, 12f)
+        }
+    }
+    PlaceSearchBar(
+        onSelect = { place ->
+            val point = GeoPoint(place.latitude, place.longitude)
+            handled = point
+            moveTo(point, place.zoom)
+            placeMessage = "「${place.name}」に設定しました。細かい位置は、地図をタップして調整できます。"
+            onLocationChange(point)
+        },
+        modifier = Modifier.padding(top = 6.dp),
+    )
+    if (placeMessage.isNotBlank()) Text(placeMessage, style = MaterialTheme.typography.bodySmall, color = MutedWhite, modifier = Modifier.padding(top = 4.dp))
     OsmMap(
         modifier = Modifier.fillMaxWidth().height(205.dp).padding(top = 6.dp).clip(RoundedCornerShape(14.dp)),
-        initialCenter = initial,
-        initialZoom = if (location == null) 5.2f else 12f,
+        initialCenter = center,
+        initialZoom = zoom,
+        focusRequest = focusRequest,
         pins = location?.let { listOf(MapPin("selected", it.latitude, it.longitude, "#426B50", null)) }.orEmpty(),
-        onMapTap = onLocationChange,
+        onMapTap = { point ->
+            // 日本全体が見えているときの最初の1回だけは、タップした場所へ拡大する
+            if (location == null) moveTo(point, 12f)
+            handled = point
+            placeMessage = ""
+            onLocationChange(point)
+        },
         onPinTap = {},
     )
 }
@@ -2973,7 +3024,8 @@ private fun OsmMap(
     LaunchedEffect(webView, mapReady, revealRequest) {
         val request = revealRequest
         if (mapReady && request != null) webView.evaluateJavascript(
-            "window.moriReveal && window.moriReveal(${request.latitude},${request.longitude},${request.zoomIn});", null)
+            if (request.fit.isNotEmpty()) "window.moriFit && window.moriFit([${request.fit.joinToString(",") { (lat, lng) -> "[$lat,$lng]" }}]);"
+            else "window.moriReveal && window.moriReveal(${request.latitude},${request.longitude},${request.zoomIn});", null)
     }
     AndroidView(factory = { webView }, modifier = modifier)
 }
